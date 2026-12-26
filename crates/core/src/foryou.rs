@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use futures_util::stream::{self, StreamExt};
@@ -34,6 +34,8 @@ const SKIPS_KEPT: usize = 1000;
 const AT_ONCE: usize = 3;
 /// How long after a try that made nothing the next one waits.
 const REST_SECS: i64 = 300;
+/// How long none is made after YouTube refused.
+const REFUSED_SECS: i64 = 3600;
 /// The most songs read of one playlist.
 const MOST_SONGS: usize = 5000;
 
@@ -42,6 +44,8 @@ static MIXES: RwLock<Vec<Mix>> = RwLock::new(Vec::new());
 /// One at a time: a second page waits for the first one's answers instead of asking again.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static TRIED: AtomicI64 = AtomicI64::new(0);
+/// A playlist was brought in since the mixes were made: they are drawn again at once.
+static STALE: AtomicBool = AtomicBool::new(false);
 
 /// A mix with its songs. Without a name it is Discover.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -103,6 +107,11 @@ pub fn page(id: &str) -> Option<PlaylistPage> {
         owner: None,
         owner_thumbnail: None,
     })
+}
+
+/// Whether the next [`refresh`] draws again by itself.
+pub fn stale() -> bool {
+    STALE.load(Ordering::Relaxed)
 }
 
 /// The playlists picked as taste; empty when none is.
@@ -184,10 +193,10 @@ fn length(text: &str) -> Option<i64> {
     text.split(':').try_fold(0, |sum, part| Some(sum * 60 + part.trim().parse::<i64>().ok()?))
 }
 
-/// A play counts when half the song was heard, or two minutes.
+/// A play counts when half the song was heard, or two minutes; never what counts as a skip.
 fn counts(secs: i64, duration: Option<&str>) -> bool {
     let half = duration.and_then(length).filter(|d| *d > 0).is_some_and(|d| secs * 2 >= d);
-    half || secs >= 120
+    secs >= SKIP_SECS as i64 && (half || secs >= 120)
 }
 
 /// The songs played on this machine lately, newest first, each once.
@@ -218,7 +227,8 @@ fn track(s: &SongItem) -> mix::Track {
     if artists.is_empty() {
         artists.push(s.artists.trim().to_owned());
     }
-    mix::Track { id: s.video_id.clone(), title: s.title.clone(), artists }
+    let links = s.artist_runs.iter().filter_map(|r| r.id.clone()).chain(s.artist_id.clone());
+    mix::Track { id: s.video_id.clone(), title: s.title.clone(), artists, links: links.collect() }
 }
 
 /// Every song of a playlist, its name first.
@@ -239,15 +249,23 @@ async fn read(state: &Arc<AppState>, id: &str) -> Result<(String, Vec<SongItem>)
     Ok((title, songs))
 }
 
+/// The picked playlists that are still there, else all of the listener's own.
+fn learnt_from(library: &[BrowseItem], picked: &[String], me: &str) -> Vec<String> {
+    let those = |f: &dyn Fn(&BrowseItem) -> bool| -> Vec<String> {
+        library.iter().filter(|p| f(p)).map(|p| p.id.clone()).collect()
+    };
+    let still = those(&|p| picked.contains(&p.id));
+    if still.is_empty() {
+        those(&|p| is_own(p, me))
+    } else {
+        still
+    }
+}
+
 /// The songs of the taste playlists.
 async fn taste_songs(state: &Arc<AppState>, picked: &[String]) -> Result<Vec<SongItem>, String> {
-    let ids: Vec<String> = if picked.is_empty() {
-        let me = me(state);
-        let all = crate::pages::library(state).await?;
-        all.into_iter().filter(|p| is_own(p, &me)).map(|p| p.id).collect()
-    } else {
-        picked.to_vec()
-    };
+    let (me, all) = (me(state), crate::pages::library(state).await?);
+    let ids = learnt_from(&all, picked, &me);
     let (mut songs, mut failed) = (Vec::new(), None);
     for id in &ids {
         match read(state, id).await {
@@ -313,6 +331,7 @@ async fn ask(
                 tracing::warn!("for you: a radio failed: {e}");
                 failed = Some(e.to_string());
                 if stop {
+                    TRIED.store(now + REFUSED_SECS - REST_SECS, Ordering::Relaxed);
                     break;
                 }
             }
@@ -386,6 +405,7 @@ pub async fn refresh(
     let (path, now) = (dir.join("for-you.json"), now_secs());
     let last: Made = read_file(&path);
     let taste = taste(&state.db);
+    let again = again || STALE.swap(false, Ordering::Relaxed);
     let same = last.who == who && last.day == day && last.taste == taste;
     if !again && same && !last.mixes.is_empty() {
         return Ok(false);
@@ -398,9 +418,17 @@ pub async fn refresh(
 
     let own = taste_songs(state, &taste).await?;
     let plays = plays(&state.db, now);
-    let (own_tracks, play_tracks): (Vec<_>, Vec<_>) =
-        (own.iter().map(track).collect(), plays.iter().map(track).collect());
-    let seeds = mix::seeds(&own_tracks, &play_tracks, (day as u64) << 16 | (draw & 0xffff));
+    let blocked = crate::blocked::block_list(&state.db);
+    let tracks = |songs: &[SongItem]| -> Vec<mix::Track> {
+        songs.iter().filter(|s| !blocked.blocks_song(s)).map(track).collect()
+    };
+    let (own_tracks, play_tracks) = (tracks(&own), tracks(&plays));
+    let skipped = skipped_twice(&state.db);
+    let may = |songs: &[mix::Track]| -> Vec<mix::Track> {
+        songs.iter().filter(|s| !skipped.contains(&s.id)).cloned().collect()
+    };
+    let draw_of = (day as u64) << 16 | (draw & 0xffff);
+    let seeds = mix::seeds(&may(&own_tracks), &may(&play_tracks), draw_of);
 
     let kept = dir.join("for-you-radios.json");
     let mut radios: Radios = read_file(&kept);
@@ -409,7 +437,6 @@ pub async fn refresh(
     write_file(&kept, &radios);
 
     // Read again here: the answers kept for a week were let in under older rules.
-    let blocked = crate::blocked::block_list(&state.db);
     let hide_videos = state.db.get_setting("hide_videos").as_deref() == Some("true");
     let welcome = |s: &&SongItem| {
         !blocked.blocks_song(s)
@@ -426,7 +453,6 @@ pub async fn refresh(
     if answers.is_empty() {
         asked?;
     }
-    let skipped = skipped_twice(&state.db);
     let made = mix::build(
         &answers,
         &mix::Own { taste: &own_tracks, plays: &play_tracks, skipped: &skipped },
@@ -468,6 +494,7 @@ pub async fn bring_in(state: &Arc<AppState>, link: &str) -> Result<(), String> {
     let title = if title.trim().is_empty() { "Playlist".to_owned() } else { title };
     let id = keep(state, &title, songs).await?;
     also_taste(&state.db, id);
+    STALE.store(true, Ordering::Relaxed);
     Ok(())
 }
 
@@ -501,6 +528,7 @@ mod tests {
         assert!(counts(90, Some("3:00")) && !counts(89, Some("3:00")));
         assert!(counts(120, Some("1:02:03")) && !counts(119, Some("1:02:03")));
         assert!(!counts(119, None) && counts(120, None) && !counts(10, Some("live")));
+        assert!(!counts(29, Some("0:40")) && counts(30, Some("0:40")));
     }
 
     #[test]
@@ -547,6 +575,15 @@ mod tests {
         ] {
             assert!(!is_own(&other, if other.id == "VLPLa" { "" } else { "Alex" }), "{}", other.id);
         }
+    }
+
+    #[test]
+    fn picks_that_are_gone_fall_back_to_all() {
+        let library = [card("LOCALPLAYLIST:1", "2 songs"), card("VLPLsaved", "Someone")];
+        let learnt = |picked: &str| learnt_from(&library, &[picked.to_owned()], "Alex");
+        assert_eq!(learnt("VLPLsaved"), ["VLPLsaved"]);
+        assert_eq!(learnt("VLPLgone"), ["LOCALPLAYLIST:1"]);
+        assert_eq!(learnt_from(&library, &[], "Alex"), ["LOCALPLAYLIST:1"]);
     }
 
     #[test]

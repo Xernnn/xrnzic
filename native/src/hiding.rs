@@ -120,6 +120,8 @@ mod tests {
         let kept: Vec<BrowseItem> =
             serde_json::from_str(&db.get_setting(ONES_KEY).unwrap()).unwrap();
         assert_eq!(kept.iter().filter(|i| i.id == one.id).count(), 1);
+        // Still on Library's Playlists page and in its search.
+        assert!(!crate::model::switched_off("VLPLhiding-test"));
         assert_eq!(ones().iter().find(|i| i.id == one.id).unwrap().title, "Rainy days");
         set_one(&db, &one, false);
         assert!(!crate::model::hidden("VLPLhiding-test"));

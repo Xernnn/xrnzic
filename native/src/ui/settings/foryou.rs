@@ -1,5 +1,7 @@
 //! Settings ▸ General ▸ For you: the playlists the mixes learn from, and bringing one in by its link.
 
+use std::rc::Rc;
+
 use gpui::{div, prelude::*, px, App, Context, Entity, Window};
 use gpui_component::input::{Input, InputState};
 use gpui_component::Disableable as _;
@@ -77,12 +79,15 @@ impl Settings {
                 let on = if taste.is_empty() { own.contains(&p.id) } else { taste.contains(&p.id) };
                 let (st, view) = (self.state.clone(), cx.entity().downgrade());
                 let (taste, own, id) = (taste.clone(), own.clone(), p.id.clone());
-                let switch = rows::switch(("foryou-pick", i), on, move |on, _, cx| {
+                let set = Rc::new(move |on: bool, cx: &mut App| {
                     foryou::set_taste(&st.db, &picked(&taste, &own, &id, on));
                     redraw(&view, cx);
                 });
+                let tap = set.clone();
+                let name = div().id(("foryou-name", i)).on_click(move |_, _, cx| tap(!on, cx));
+                let switch = rows::switch(("foryou-pick", i), on, move |on, _, cx| set(on, cx));
                 rows::inset(cx)
-                    .child(div().min_w_0().truncate().text_xs().child(p.title.clone()))
+                    .child(name.flex_1().min_w_0().truncate().text_xs().child(p.title.clone()))
                     .child(switch)
             });
             picks = picks.below(div().flex().flex_col().gap_2().children(lines));

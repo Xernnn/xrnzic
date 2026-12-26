@@ -33,7 +33,7 @@ use super::{
     bar, cards, folders, home, motion, picker, playlists, rating, skeleton, toast, Models, Panels,
 };
 use crate::i18n::{t, tf};
-use crate::model::{hidden, Library, Queue};
+use crate::model::{hidden, switched_off, Library, Queue};
 
 pub(super) mod customize;
 mod layout;
@@ -531,7 +531,7 @@ impl Sidebar {
             (self.kinds.is_empty() || self.kinds.contains(&*i.kind))
                 && (!finding || i.title.to_lowercase().contains(&query))
                 && (finding || !self.is_hidden(&i.id))
-                && (!hidden(&i.id) || (finding && crate::hiding::is_one(&i.id)))
+                && !(if finding { switched_off(&i.id) } else { hidden(&i.id) })
         };
         let shows = |p: Part| finding || self.arranged.shows(p.key());
         let pins = self.pinned(lib);

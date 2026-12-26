@@ -24,11 +24,18 @@ pub struct Track {
     pub title: String,
     /// As they are written, the first one first.
     pub artists: Vec<String>,
+    /// The channels of those that link one: the same artist under another spelling.
+    pub links: Vec<String>,
 }
 
 impl Track {
     fn by(&self) -> String {
         self.artists.first().map(|a| fold(a)).unwrap_or_default()
+    }
+
+    fn artist_keys(&self) -> impl Iterator<Item = String> + '_ {
+        let names = self.artists.iter().map(|a| fold(a)).filter(|a| !a.is_empty());
+        names.chain(self.links.iter().cloned())
     }
 
     /// The same song under another id (a video, a re-release) is still the same song.
@@ -84,8 +91,7 @@ pub fn seeds(taste: &[Track], plays: &[Track], draw: u64) -> Vec<Track> {
     let mut dice = Dice(draw);
     let mut seen = HashSet::new();
     let mut deal = |songs: &[Track]| {
-        let mut own: Vec<Track> =
-            songs.iter().filter(|s| seen.insert(s.id.clone())).cloned().collect();
+        let mut own: Vec<Track> = songs.iter().filter(|s| seen.insert(s.song())).cloned().collect();
         dice.shuffle(&mut own);
         own
     };
@@ -100,9 +106,7 @@ pub fn seeds(taste: &[Track], plays: &[Track], draw: u64) -> Vec<Track> {
             if out.len() >= upto {
                 break;
             }
-            let n = per.entry(song.by()).or_default();
-            if *n < SEEDS_PER_ARTIST && !out.contains(song) {
-                *n += 1;
+            if !out.contains(song) && room(&mut per, song, SEEDS_PER_ARTIST) {
                 out.push(song.clone());
             }
         }
@@ -111,6 +115,17 @@ pub fn seeds(taste: &[Track], plays: &[Track], draw: u64) -> Vec<Track> {
     take(&plays, SEEDS);
     take(&taste, SEEDS);
     out
+}
+
+/// Counts `song` for its artist unless that one is at `most`. One by nobody named always goes.
+fn room(per: &mut HashMap<String, usize>, song: &Track, most: usize) -> bool {
+    let by = song.by();
+    let n = per.entry(by.clone()).or_default();
+    if by.is_empty() || *n < most {
+        *n += 1;
+        return true;
+    }
+    false
 }
 
 /// What the listener has, which decides what is new to them.
@@ -125,27 +140,33 @@ pub struct Own<'a> {
 
 /// Discover, then the mixes, from the answers that came.
 pub fn build(radios: &[Radio], own: &Own) -> Vec<Mix> {
-    let has: HashSet<&str> = own.taste.iter().map(|s| s.id.as_str()).collect();
-    let has_song: HashSet<_> = own.taste.iter().map(Track::song).collect();
-    let fresh = |s: &Track| {
-        !has.contains(s.id.as_str())
-            && !has_song.contains(&s.song())
-            && !own.skipped.contains(&s.id)
-    };
+    let radios: Vec<Radio> = radios.iter().filter(|r| !r.songs.is_empty()).cloned().collect();
+    // What was asked about is theirs too, whether it came from a playlist or from the plays.
+    let own_songs: Vec<Track> =
+        own.taste.iter().chain(radios.iter().map(|r| &r.seed)).cloned().collect();
+    let ids: HashSet<&str> = own_songs.iter().map(|s| s.id.as_str()).collect();
+    let songs: HashSet<_> = own_songs.iter().map(Track::song).collect();
+    let has = |s: &Track| ids.contains(s.id.as_str()) || songs.contains(&s.song());
+    let welcome = |s: &Track| !own.skipped.contains(&s.id);
     let known: HashSet<String> =
-        own.taste.iter().chain(own.plays).flat_map(|s| &s.artists).map(|a| fold(a)).collect();
+        own_songs.iter().chain(own.plays).flat_map(Track::artist_keys).collect();
 
     let mut out = Vec::new();
     let all: Vec<&Radio> = radios.iter().collect();
     let strangers =
-        ranked(&all, |s| fresh(s) && !s.artists.iter().any(|a| known.contains(&fold(a))));
+        ranked(&all, |s| welcome(s) && !has(s) && !s.artist_keys().any(|key| known.contains(&key)));
     let discover: Vec<String> = capped(&strangers, MIX_SONGS).into_iter().map(|s| s.id).collect();
     if !discover.is_empty() {
         out.push(Mix { name: None, songs: discover });
     }
-    for group in groups(radios) {
+    for group in groups(&radios) {
         let group: Vec<&Radio> = group.into_iter().map(|i| &radios[i]).collect();
-        let songs = blend(&familiar(&group, own), &ranked(&group, fresh));
+        // Theirs: what these radios play too, then more by the artists asked about.
+        let artists: HashSet<String> = group.iter().map(|r| r.seed.by()).collect();
+        let mut theirs = ranked(&group, |s| welcome(s) && has(s));
+        theirs
+            .extend(own_songs.iter().filter(|s| welcome(s) && artists.contains(&s.by())).cloned());
+        let songs = blend(&theirs, &ranked(&group, |s| welcome(s) && !has(s)));
         if !songs.is_empty() {
             out.push(Mix { name: Some(name(&group)), songs });
         }
@@ -158,7 +179,9 @@ pub fn build(radios: &[Radio], own: &Own) -> Vec<Mix> {
 fn ranked(radios: &[&Radio], keep: impl Fn(&Track) -> bool) -> Vec<Track> {
     let mut score: HashMap<(String, String), (f64, &Track)> = HashMap::new();
     for radio in radios {
-        for (place, song) in radio.songs.iter().enumerate().filter(|(_, s)| keep(s)) {
+        let mut seen = HashSet::new();
+        let once = radio.songs.iter().filter(|s| seen.insert(s.song()));
+        for (place, song) in once.enumerate().filter(|(_, s)| keep(s)) {
             score.entry(song.song()).or_insert((0., song)).0 += 1. / (3. + place as f64).sqrt();
         }
     }
@@ -172,25 +195,7 @@ fn ranked(radios: &[&Radio], keep: impl Fn(&Track) -> bool) -> Vec<Track> {
 
 fn capped(songs: &[Track], most: usize) -> Vec<Track> {
     let mut per: HashMap<String, usize> = HashMap::new();
-    let few = |s: &&Track| {
-        let n = per.entry(s.by()).or_default();
-        *n += 1;
-        *n <= PER_ARTIST
-    };
-    songs.iter().filter(few).take(most).cloned().collect()
-}
-
-/// The listener's own songs that go with a group: its seeds, those its radios play, then others by
-/// its seeds' artists.
-fn familiar(group: &[&Radio], own: &Own) -> Vec<Track> {
-    let mine = |s: &Track| !own.skipped.contains(&s.id);
-    let ids: HashSet<&str> = own.taste.iter().chain(own.plays).map(|s| s.id.as_str()).collect();
-    let artists: HashSet<String> = group.iter().map(|r| r.seed.by()).collect();
-    let played = ranked(group, |s| ids.contains(s.id.as_str()));
-    let others = own.taste.iter().filter(|s| artists.contains(&s.by())).cloned();
-    let mut seen = HashSet::new();
-    let songs = group.iter().map(|r| r.seed.clone()).chain(played).chain(others);
-    songs.filter(|s| mine(s) && seen.insert(s.song())).collect()
+    songs.iter().filter(|s| room(&mut per, s, PER_ARTIST)).take(most).cloned().collect()
 }
 
 /// Up to `MIX_SONGS`, one in `KNOWN_EVERY` from `known` for as long as it lasts, `PER_ARTIST` by
@@ -201,82 +206,82 @@ fn blend(known: &[Track], new: &[Track]) -> Vec<String> {
     let (mut seen, mut ids) = (HashSet::new(), HashSet::new());
     let mut next = |from: &mut std::slice::Iter<Track>| {
         from.find(|s| {
-            let n = per.entry(s.by()).or_default();
-            if *n >= PER_ARTIST || ids.contains(&s.id) || !seen.insert(s.song()) {
-                return false;
+            let another = !ids.contains(&s.id) && !seen.contains(&s.song());
+            let goes = another && room(&mut per, s, PER_ARTIST);
+            if goes {
+                ids.insert(s.id.clone());
+                seen.insert(s.song());
             }
-            ids.insert(s.id.clone());
-            *n += 1;
-            true
+            goes
         })
         .map(|s| s.id.clone())
     };
     let (mut known, mut new) = (known.iter(), new.iter());
     let mut out = Vec::new();
     while out.len() < MIX_SONGS {
-        let own = if out.len() % KNOWN_EVERY == 0 { next(&mut known) } else { None };
+        let theirs = out.len() % KNOWN_EVERY == KNOWN_EVERY - 1;
+        let own = if theirs { next(&mut known) } else { None };
         let Some(id) = own.or_else(|| next(&mut new)) else { break };
         out.push(id);
-    }
-    // Nothing new came of it at all.
-    if out.len() < 2 {
-        out.clear();
     }
     out
 }
 
-/// How many songs and how many artists two radios share.
-fn shared(a: &Radio, b: &Radio) -> (usize, usize) {
+/// Whether two radios go together: three songs in common, or two artists.
+fn together(a: &Radio, b: &Radio) -> bool {
     let songs = |r: &Radio| r.songs.iter().map(Track::song).collect::<HashSet<_>>();
-    let artists = |r: &Radio| r.songs.iter().map(Track::by).collect::<HashSet<_>>();
-    (songs(a).intersection(&songs(b)).count(), artists(a).intersection(&artists(b)).count())
+    let artists =
+        |r: &Radio| r.songs.iter().map(Track::by).filter(|a| !a.is_empty()).collect::<HashSet<_>>();
+    songs(a).intersection(&songs(b)).count() >= 3
+        || artists(a).intersection(&artists(b)).count() >= 2
 }
 
-/// The radios in groups that go together, by place: biggest first, at most `MOST_MIXES`, the seeds
-/// that go with none in the last one.
+/// The radios in groups, by place, at most `MOST_MIXES`. The one with the most partners left takes
+/// them along, again and again: following the partners of partners would put a whole library into
+/// one mix. Those that go with none left join the last group.
 fn groups(radios: &[Radio]) -> Vec<Vec<usize>> {
-    let mut left: Vec<usize> = (0..radios.len()).collect();
+    let all = 0..radios.len();
+    let partners: Vec<Vec<usize>> = (all.clone())
+        .map(|i| all.clone().filter(|&j| j != i && together(&radios[i], &radios[j])).collect())
+        .collect();
+    let mut left: Vec<usize> = all.collect();
+    let near = |i: usize, left: &[usize]| -> Vec<usize> {
+        partners[i].iter().copied().filter(|j| left.contains(j)).collect()
+    };
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    while !left.is_empty() {
-        let mut group = vec![left.remove(0)];
-        let mut at = 0;
-        while at < group.len() {
-            let from = group[at];
-            let (with, rest) = left.iter().partition(|&&i| {
-                let (songs, artists) = shared(&radios[from], &radios[i]);
-                songs >= 3 || artists >= 2
-            });
-            group.extend::<Vec<usize>>(with);
-            left = rest;
-            at += 1;
+    while groups.len() < MOST_MIXES {
+        // The first of equals: the seeds' own order.
+        let centre = left.iter().copied().min_by_key(|&i| (Reverse(near(i, &left).len()), i));
+        let Some(centre) = centre else { break };
+        let with = near(centre, &left);
+        if with.is_empty() {
+            break;
         }
+        let group: Vec<usize> = std::iter::once(centre).chain(with).collect();
+        left.retain(|i| !group.contains(i));
         groups.push(group);
     }
-    let (mut together, alone): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g.len() > 1);
-    together.sort_by_key(|g| Reverse(g.len()));
-    together.truncate(MOST_MIXES);
-    let alone = alone.into_iter().flatten();
-    match together.last_mut() {
+    let alone: Vec<usize> = left.iter().copied().filter(|&i| near(i, &left).is_empty()).collect();
+    match groups.last_mut() {
         Some(last) => last.extend(alone),
-        None => together.extend(Some(alone.collect::<Vec<_>>()).filter(|g| !g.is_empty())),
+        None if !alone.is_empty() => groups.push(alone),
+        None => {}
     }
-    together
+    groups
 }
 
-/// "Ngọt & Vũ": the two seed artists whose radios have most in common with the rest of the group.
+/// "Ngọt & Vũ": the two artists with the most seeds here, the first asked about between equals.
 fn name(group: &[&Radio]) -> String {
-    let mut strength: Vec<(String, &str, usize)> = Vec::new();
-    for (i, radio) in group.iter().enumerate() {
-        let Some(artist) = radio.seed.artists.first() else { continue };
-        let ties = group.iter().enumerate().filter(|(j, _)| *j != i);
-        let ties: usize = ties.map(|(_, other)| shared(radio, other).0).sum();
-        match strength.iter_mut().find(|(key, ..)| *key == fold(artist)) {
-            Some(known) => known.2 += ties,
-            None => strength.push((fold(artist), artist.trim(), ties)),
+    let mut artists: Vec<(String, &str, usize)> = Vec::new();
+    for artist in group.iter().filter_map(|r| r.seed.artists.first()) {
+        match artists.iter_mut().find(|(key, ..)| *key == fold(artist)) {
+            Some(known) => known.2 += 1,
+            None if !artist.trim().is_empty() => artists.push((fold(artist), artist.trim(), 1)),
+            None => {}
         }
     }
-    strength.sort_by_key(|(_, _, n)| Reverse(*n));
-    strength.iter().take(2).map(|(_, a, _)| *a).collect::<Vec<_>>().join(" & ")
+    artists.sort_by_key(|(_, _, n)| Reverse(*n));
+    artists.iter().take(2).map(|(_, a, _)| *a).collect::<Vec<_>>().join(" & ")
 }
 
 #[cfg(test)]
@@ -284,7 +289,12 @@ mod tests {
     use super::*;
 
     fn song(id: &str, by: &str) -> Track {
-        Track { id: id.into(), title: format!("Song {id}"), artists: vec![by.into()] }
+        Track {
+            id: id.into(),
+            title: format!("Song {id}"),
+            artists: vec![by.into()],
+            links: vec![],
+        }
     }
 
     /// `n` songs, each by an artist of its own.
@@ -358,7 +368,7 @@ mod tests {
         let r = radio(taste[0].clone(), vec![other, song("no", "N"), song("new", "W")]);
         let mixes = build(&[r], &plain(&taste, &skipped));
         assert_eq!(mixes[0], Mix { name: None, songs: vec!["new".into()] });
-        assert_eq!(mixes[1].songs, ["s", "new"]);
+        assert_eq!(mixes[1].songs, ["new"]);
     }
 
     #[test]
@@ -380,7 +390,7 @@ mod tests {
         let mix = &mixes[1].songs;
         assert_eq!(mix.len(), MIX_SONGS);
         let known: Vec<usize> = (0..40).filter(|&i| mix[i].starts_with('t')).collect();
-        assert_eq!(known, (0..40).step_by(4).collect::<Vec<_>>());
+        assert_eq!(known, (3..40).step_by(4).collect::<Vec<_>>());
         let loud: Vec<Track> = (0..9).map(|i| song(&format!("z{i}"), "Loud")).collect();
         assert_eq!(capped(&loud, 40).len(), 3);
     }
@@ -439,16 +449,36 @@ mod tests {
         let radios: Vec<Radio> = (0..16)
             .map(|i| radio(song(&format!("s{i}"), "S"), songs(&format!("g{}-", i / 2), 4)))
             .collect();
-        assert_eq!(groups(&radios).len(), 6);
+        let six = groups(&radios);
+        assert_eq!((six.len(), six.concat().len()), (6, 12), "the rest are left out");
     }
 
     #[test]
-    fn a_mix_is_named_by_its_two_strongest_seeds() {
-        let shared = songs("p", 6);
-        let weak = radio(song("1", "Weak"), shared[..3].to_vec());
-        let a = radio(song("2", "Ngọt"), shared.clone());
-        let b = radio(song("3", "Vũ"), shared.clone());
-        assert_eq!(name(&[&weak, &a, &b]), "Ngọt & Vũ");
-        assert_eq!(name(&[&a]), "Ngọt");
+    fn a_group_does_not_chain() {
+        // Each goes with the next one only.
+        let link: Vec<Vec<Track>> = (0..4).map(|i| songs(&format!("l{i}-"), 3)).collect();
+        let at = |i: usize| {
+            let near = [i.checked_sub(1), Some(i)].into_iter().flatten();
+            let heard = near.filter_map(|l| link.get(l)).flatten().cloned().collect();
+            radio(song(&format!("s{i}"), "S"), heard)
+        };
+        let row: Vec<Radio> = (0..5).map(at).collect();
+        assert_eq!(groups(&row), [vec![1, 0, 2], vec![3, 4]]);
+    }
+
+    #[test]
+    fn a_mix_is_named_by_the_artists_with_most_seeds() {
+        let by = |id: &str, artist: &str| radio(song(id, artist), songs("p", 3));
+        let (a, b, c, d) = (by("1", "Lamp"), by("2", "Ngọt"), by("3", "Vũ"), by("4", "Vũ."));
+        assert_eq!(name(&[&a, &b, &c, &d]), "Vũ & Lamp");
+        assert_eq!(name(&[&b]), "Ngọt");
+    }
+
+    #[test]
+    fn a_channel_tells_an_artist_under_another_name() {
+        let linked = |id: &str, by: &str| Track { links: vec!["UC1".into()], ..song(id, by) };
+        let taste = [linked("s", "Haruomi Hosono")];
+        let r = radio(taste[0].clone(), vec![linked("a", "細野晴臣"), song("n", "New")]);
+        assert_eq!(build(&[r], &plain(&taste, &HashSet::new()))[0].songs, ["n"]);
     }
 }
