@@ -321,7 +321,7 @@ impl Engine {
                         st.it.set_visitor_data(Some(vd.clone()));
                         st.db.set_setting("visitor_data", &vd);
                         tracing::info!("visitorData bootstrapped (background)");
-                        potoken.prewarm(&vd).await;
+                        potoken.warm(&vd);
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "visitorData bootstrap failed (continuing)")
@@ -392,7 +392,7 @@ impl Engine {
             let potoken = potoken.clone();
             rt::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(2500)).await;
-                potoken.prewarm(&vd).await;
+                potoken.warm(&vd);
             });
         }
         // Mint-and-destroy policy (Phase-0 decision), now applied to the BotGuard V8 isolate

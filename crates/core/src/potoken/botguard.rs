@@ -5,7 +5,7 @@
 //! class you get is decided by the BotGuard snapshot. A minimal-DOM runtime lands in the accepted
 //! class roughly one bootstrap in three; every real browser engine measured 0 in 25 (WebKitGTK,
 //! headless Chromium, headed GPU Chromium, including an exact reproduction of Metrolist's Android
-//! recipe). So we mint here instead, and re-roll the bootstrap until the class is right, which the
+//! recipe). So we mint here instead, and `super::keep` says how often to re-roll for the class, which the
 //! pot's own length tells us before it is ever attached to a URL. Evidence and the harness:
 //! `progress/KNOWN-ISSUES.md` KI-1, with the harness in `progress/notes/webremix-403-harness/`.
 //!
@@ -35,12 +35,10 @@ const POT_OVERHEAD: usize = 14;
 /// Largest integrity token whose pots googlevideo accepts. Measured 2026-08-25: 61-62 accepted,
 /// 65-66 rejected. Measured 2026-10-07: both classes grew, 64 accepted and 68 rejected, on one
 /// anonymous WEB_REMIX URL (no pot 403). 64 is the one cut that separates every size ever seen, so
-/// a return to the old sizes still classifies right. When the warn below fires on every launch
-/// with new sizes, re-measure and move this.
+/// a return to the old sizes still classifies right. A rejected-class token that does serve a stream
+/// is taken as accepted from then on (`PoTokenGenerator::judged`); when the log says so, re-measure
+/// and move this.
 const ACCEPTED_MAX_IT: usize = 64;
-/// How many bootstraps to spend looking for the accepted class. At the measured ~1-in-3 rate this
-/// misses about once in 25 launches; a miss keeps the last runtime and mints from it anyway.
-const MAX_BOOTSTRAPS: usize = 8;
 /// Identifier the class check mints against: plain ASCII, so its decoded byte length is its char
 /// length and the integrity-token arithmetic is exact. visitorData is not usable for this — it
 /// carries percent escapes, and reading the class off it came out a byte adrift of the truth.
@@ -69,11 +67,12 @@ fn classify(e: BgError) -> Error {
 
 enum Cmd {
     /// Build a fresh runtime, replacing whatever is live. Replies with its generation, the session
-    /// token it minted on the way, and the integrity token's lifetime.
+    /// token it minted on the way, the integrity token's lifetime, and whether it is in the class
+    /// googlevideo accepts.
     Bootstrap {
         user_agent: String,
         session_ident: String,
-        reply: oneshot::Sender<Result<(u64, String, u64), Error>>,
+        reply: oneshot::Sender<Result<(u64, String, u64, bool), Error>>,
     },
     Mint {
         generation: u64,
@@ -110,10 +109,13 @@ fn host() -> &'static mpsc::UnboundedSender<Cmd> {
                             drop(live.take());
                             generation += 1;
                             match bootstrap(&user_agent, &session_ident).await {
-                                Ok((bg, token, lifetime)) => {
+                                Ok((bg, token, lifetime, accepted)) => {
                                     // A failed send means the caller timed out and will never hold
                                     // this generation, so `bg` drops here rather than idling.
-                                    if reply.send(Ok((generation, token, lifetime))).is_ok() {
+                                    if reply
+                                        .send(Ok((generation, token, lifetime, accepted)))
+                                        .is_ok()
+                                    {
                                         live = Some((generation, bg));
                                     }
                                 }
@@ -161,20 +163,22 @@ pub struct Bootstrap {
     pub minter: Minter,
     pub session_token: String,
     pub lifetime_secs: u64,
+    /// In the integrity-token class googlevideo honours.
+    pub accepted: bool,
 }
 
 impl Minter {
-    /// Stand up a BotGuard runtime bound to `session_ident` (visitorData), re-rolling the whole
-    /// bootstrap while it lands in the rejected integrity-token class (see [`bootstrap`]).
+    /// Stand up a BotGuard runtime bound to `session_ident` (visitorData), in whichever
+    /// integrity-token class it lands (see [`bootstrap`]).
     pub async fn spawn(user_agent: String, session_ident: String) -> Result<Bootstrap, Error> {
         let (reply, rx) = oneshot::channel();
         host()
             .send(Cmd::Bootstrap { user_agent, session_ident, reply })
             .map_err(|_| Error::Fatal("botguard thread unavailable".into()))?;
-        let (generation, session_token, lifetime_secs) = rx
+        let (generation, session_token, lifetime_secs, accepted) = rx
             .await
             .map_err(|_| Error::Fatal("botguard thread stopped during bootstrap".into()))??;
-        Ok(Bootstrap { minter: Minter { generation }, session_token, lifetime_secs })
+        Ok(Bootstrap { minter: Minter { generation }, session_token, lifetime_secs, accepted })
     }
 
     /// Mint one PoToken for `ident` (a videoId, for the `&pot=` URL parameter).
@@ -187,58 +191,34 @@ impl Minter {
     }
 }
 
-/// `Botguard::init` + one session mint, repeated until the integrity token is in the class
-/// googlevideo honours, or `MAX_BOOTSTRAPS` tries in which case the last runtime is used anyway.
+/// `Botguard::init` + one session mint: a runtime, its session token, the integrity token's
+/// lifetime, and whether it landed in the class googlevideo honours. Trying again when it did not is
+/// `PoTokenGenerator`'s, one bootstrap at a time, so a song never waits for a whole hunt.
 ///
 /// No snapshot path is passed. `rustypipe-botguard` caches a solved runtime in a process-wide
 /// `OnceLock`, so a snapshot would freeze whichever class it was written with for the rest of the
-/// process and make this loop unable to re-roll.
+/// process and make another try pointless.
 // ponytail: one bootstrap per token lifetime (~12h) is cheap enough to not want the snapshot back.
 async fn bootstrap(
     user_agent: &str,
     session_ident: &str,
-) -> Result<(Botguard, String, u64), Error> {
-    let mut last = None;
-    for attempt in 1..=MAX_BOOTSTRAPS {
-        // Drop the previous attempt's runtime before building the next: v8 asserts isolates are
-        // dropped in reverse creation order (v8-130 isolate.rs:1666) and panics the whole thread
-        // if two overlap, which kills the minter for the rest of the process.
-        drop(last.take());
-        let mut bg = Botguard::builder().user_agent(user_agent).init().await.map_err(classify)?;
-        // Session token first, on a fresh minter, before any other identifier — Metrolist enforces
-        // that ordering under a mutex and there is no reason to find out the hard way why.
-        let token = bg.mint_token(session_ident).await.map_err(classify)?;
-        let it =
-            integrity_token_len(&bg.mint_token(CLASS_PROBE).await.map_err(classify)?, CLASS_PROBE);
-        let lifetime = u64::from(bg.lifetime());
-        if it.is_some_and(|n| n <= ACCEPTED_MAX_IT) {
-            tracing::info!(
-                attempt,
-                it_bytes = it,
-                ttl = lifetime,
-                "PoToken minter ready (accepted integrity-token class)"
-            );
-            return Ok((bg, token, lifetime));
-        }
-        tracing::debug!(
-            attempt,
-            it_bytes = it,
-            "botguard bootstrap in the rejected class, re-rolling"
-        );
-        last = Some((bg, token, lifetime, it));
-    }
-    // Keep the last one rather than degrade with nothing. A rejected-class token costs one HEAD
-    // (the orchestrator validates every URL and falls through cleanly), and it might work: the
-    // byte split has moved before (`ACCEPTED_MAX_IT`), and when it does every mint misclassifies
-    // and this warn is the only thing that says so.
-    let (bg, token, lifetime, it) = last.expect("MAX_BOOTSTRAPS >= 1");
-    tracing::warn!(
+) -> Result<(Botguard, String, u64, bool), Error> {
+    let started = std::time::Instant::now();
+    let mut bg = Botguard::builder().user_agent(user_agent).init().await.map_err(classify)?;
+    // Session token first, on a fresh minter, before any other identifier — Metrolist enforces
+    // that ordering under a mutex and there is no reason to find out the hard way why.
+    let token = bg.mint_token(session_ident).await.map_err(classify)?;
+    let it = integrity_token_len(&bg.mint_token(CLASS_PROBE).await.map_err(classify)?, CLASS_PROBE);
+    let lifetime = u64::from(bg.lifetime());
+    let accepted = it.is_some_and(|n| n <= ACCEPTED_MAX_IT);
+    tracing::info!(
+        accepted,
         it_bytes = it,
         ttl = lifetime,
-        "no accepted-class integrity token in {MAX_BOOTSTRAPS} bootstraps, using a rejected-class \
-         token (expect 403s; if this keeps happening the class arithmetic has drifted)"
+        ms = started.elapsed().as_millis() as u64,
+        "PoToken minter ready"
     );
-    Ok((bg, token, lifetime))
+    Ok((bg, token, lifetime, accepted))
 }
 
 /// Recover the `/GenerateIT` integrity token's size from a minted pot, which is the only way to see
@@ -312,7 +292,7 @@ mod tests {
 /// invoked explicitly). Prints the pot so it can be HEAD-tested with
 /// `progress/notes/webremix-403-harness/pot_head_test.py`.
 ///
-///   cargo test -p limusic-core botguard_mints_an_accepted_token -- --ignored --nocapture
+///   cargo test -p limusic-core botguard_mints_a_token -- --ignored --nocapture
 #[cfg(test)]
 mod live {
     use super::*;
@@ -320,7 +300,7 @@ mod live {
 
     #[tokio::test]
     #[ignore = "hits live YouTube"]
-    async fn botguard_mints_an_accepted_token() {
+    async fn botguard_mints_a_token() {
         let visitor = std::env::var("LIMUSIC_VISITOR_DATA")
             .expect("set LIMUSIC_VISITOR_DATA to the app's visitor_data setting");
         let video_id = std::env::var("LIMUSIC_VIDEO_ID").unwrap_or_else(|_| "PtHEr7siapo".into());
@@ -338,7 +318,7 @@ mod live {
             b.lifetime_secs,
             t1.elapsed()
         );
-        assert!(it.is_some_and(|n| n <= ACCEPTED_MAX_IT), "mint fell out of the accepted class");
+        assert_eq!(it.is_some_and(|n| n <= ACCEPTED_MAX_IT), b.accepted, "one class per runtime");
 
         // The idle teardown drops the minter, which frees the V8 isolate; the next track start
         // builds a fresh one on the same thread. This is the #133 crash: before the singleton
@@ -350,7 +330,7 @@ mod live {
             .expect("second bootstrap after teardown");
         let pot2 = again.minter.mint(&video_id).await.expect("mint after teardown");
         println!("after teardown: it {:?}", integrity_token_len(&pot2, &video_id));
-        assert!(integrity_token_len(&pot2, &video_id).is_some_and(|n| n <= ACCEPTED_MAX_IT));
+        assert!(integrity_token_len(&pot2, &video_id).is_some());
     }
 
     /// The orchestrator's self-heal drops the cached session token and leaves the minter alive, so
