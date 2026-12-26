@@ -1764,6 +1764,7 @@ impl DetailPage {
                 .border_color(cx.theme().border)
                 .size(px(40.)),
             )
+            .children(super::downloads::button(&item.id, &a.items, true))
             .child(more_button("album-more", muted, cx, {
                 let page_item = item.clone();
                 move |m, window, cx| {
@@ -2011,6 +2012,7 @@ impl DetailPage {
                     .size(px(40.)),
             )
             .children(super::foryou::keep_button(id, p, cx))
+            .children(super::downloads::button(id, &p.items, false))
             .child(more_button("playlist-more", muted, cx, {
                 let page_item = item.clone();
                 let savable = !local && super::foryou::source(id).is_some();

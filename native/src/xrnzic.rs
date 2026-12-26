@@ -4,7 +4,7 @@
 
 /// xrnzic's own version, apart from Limusic's in Cargo.toml: a merge never conflicts on it, and an
 /// update is offered when this one grows, whichever side the change came from.
-pub const VERSION: &str = "0.2.1";
+pub const VERSION: &str = "0.3.0";
 
 pub const REPO: &str = "https://github.com/Xernnn/xrnzic";
 
@@ -50,6 +50,22 @@ const TEXTS: &[(&str, &str)] = &[
     ("foryou.link", "Playlist link"),
     ("foryou.keep", "Save as playlist"),
     ("foryou.kept", "Saved to your playlists"),
+    ("skip.title", "Skip non-music parts"),
+    ("skip.done", "Skipped {time}"),
+    ("downloads.title", "Downloads"),
+    ("downloads.keep", "Download"),
+    ("downloads.kept", "Downloaded"),
+    ("downloads.remove", "Remove download"),
+    ("downloads.remove_all", "Remove all"),
+    ("downloads.sure", "Remove?"),
+    ("recognise.title", "What song is this?"),
+    ("recognise.mic", "Microphone"),
+    ("recognise.computer", "This computer"),
+    ("recognise.stop", "Listening…"),
+    ("recognise.unknown", "Not recognised"),
+    ("recognise.silent", "No sound"),
+    ("recognise.no_recorder", "Can't record on this computer"),
+    ("recognise.unreachable", "Can't reach the service"),
 ];
 
 /// Our own text for `key`, or the key itself when nobody has one.

@@ -742,6 +742,7 @@ impl Shell {
                 .children(discord)
                 .children(lastfm)
                 .when(live_group, |d| d.child(rule()))
+                .child(super::recognise::title_button())
                 .child(together::title_button(cx))
                 // Theater mode, off with nothing playing: there would be nothing to show.
                 .child(plain(

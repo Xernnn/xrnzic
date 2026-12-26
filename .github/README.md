@@ -55,6 +55,13 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
 - Starting a song: `crates/core/src/potoken/keep.rs` says when to look for a better token, `steps.rs`
   logs each step's time ("step", "first audio").
 - What sign-in lacks: `native/src/signin_needs.rs` and `native/src/ui/signin_needs.rs`.
+- Downloads: `crates/core/src/downloads.rs`, `native/src/ui/downloads.rs`. Rules in
+  `docs/xrnzic/downloads.md`.
+- Skipping the parts that aren't music: `crates/core/src/skipping.rs`, from
+  [SponsorBlock](https://sponsor.ajay.app)'s data. Rules in `docs/xrnzic/skipping.md`.
+- Naming a song that plays: `crates/core/src/recognise.rs` and `recognise/`, `native/src/ui/recognise.rs`.
+  Rules in `docs/xrnzic/recognising.md`.
+- Their rows in Settings: `native/src/ui/settings/keeping.rs`.
 - `scripts/xrnzic/`, `docs/xrnzic/` and the two `xrnzic` workflows.
 
 Limusic's own workflows are still in `.github/workflows`, switched off in the repo's settings.
@@ -63,4 +70,7 @@ Limusic's own workflows are still in `.github/workflows`, switched off in the re
 
 Made by [SimoHypers](https://github.com/SimoHypers) and Limusic's contributors: the app, its design,
 its lyrics service. If you like it, support them there. Report xrnzic's problems here, not there.
+The parts to skip come from [SponsorBlock](https://sponsor.ajay.app) and its volunteers
+([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)); the fingerprint that names a song
+follows [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
 Licensed under the [GPL-3.0](../LICENSE), as Limusic is. Not affiliated with YouTube or Google.

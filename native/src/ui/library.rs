@@ -1189,6 +1189,7 @@ impl LibraryPage {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child(super::downloads::library_button())
                             .child(
                                 button("lib-history")
                                     .outline()

@@ -112,12 +112,18 @@ pub async fn playlist(
     if is_local_playlist(&id) {
         return local_playlist_page(state, &id);
     }
+    if id == crate::downloads::ID {
+        return Ok(crate::downloads::page());
+    }
     if crate::foryou::is_mix(&id) {
         return crate::foryou::page(&id).ok_or_else(|| GONE.into());
     }
     let client = metadata_client(state)?;
     let sort = sort.map(|s| (s, desc.unwrap_or(false)));
-    let mut page = state.it.playlist(client, &id, sort).await.map_err(|e| e.to_string())?;
+    let mut page = match state.it.playlist(client, &id, sort).await {
+        Ok(page) => page,
+        Err(e) => return crate::downloads::offline_playlist(&id).ok_or_else(|| e.to_string()),
+    };
     // Alongside YouTube's own thumbnail, not over it: the dialog offers to drop the custom one.
     page.cover = custom_cover(state, &id);
     // YouTube's header only calls a playlist collaborative once someone has joined it, so one
@@ -176,7 +182,10 @@ pub async fn album(state: &Arc<AppState>, id: String) -> Result<AlbumPage, Strin
         return Ok(crate::local::artist_page(&state.db, name));
     }
     let client = metadata_client(state)?;
-    let mut page = state.it.album(client, &id).await.map_err(|e| e.to_string())?;
+    let mut page = match state.it.album(client, &id).await {
+        Ok(page) => page,
+        Err(e) => return crate::downloads::offline_album(&id).ok_or_else(|| e.to_string()),
+    };
     // No header and no tracks: YouTube took the album down, which it does when it re-releases one
     // under a new id (#797). The old tracks still play and still link here.
     if page.title.is_none() && page.items.is_empty() {
