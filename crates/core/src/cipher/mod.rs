@@ -145,6 +145,9 @@ pub struct CipherDeobfuscator {
     fetcher: PlayerJsFetcher,
     config: Arc<PlayerConfigStore>,
     inner: Mutex<Inner>,
+    /// One analysis or build at a time: a song's decipher waits for the build its resolve started
+    /// ([`CipherDeobfuscator::warm`]) instead of starting another over it.
+    building: Mutex<()>,
 }
 
 impl CipherDeobfuscator {
@@ -153,6 +156,7 @@ impl CipherDeobfuscator {
             fetcher: PlayerJsFetcher::new(app_data_dir),
             config,
             inner: Mutex::new(Inner::default()),
+            building: Mutex::new(()),
             js,
         }
     }
@@ -275,6 +279,30 @@ impl CipherDeobfuscator {
         }
     }
 
+    /// Build the isolate now, beside the `/player` request whose stream will need it. Nothing keeps
+    /// one before the first song: it takes less time than that request does.
+    pub fn warm(self: &Arc<Self>) {
+        let me = self.clone();
+        crate::rt::spawn(async move {
+            if let Err(e) = me.ensure_analyzed(true).await {
+                tracing::debug!(error = %e, "cipher warm-up failed");
+            }
+        });
+    }
+
+    /// Ask YouTube for a newer player.js now and then, between songs rather than during one: the
+    /// timestamp and the isolate then change together.
+    async fn renew_if_stale(&self) {
+        if !self.fetcher.stale() || !self.inner.lock().await.idle_for(Duration::from_secs(60)) {
+            return;
+        }
+        self.fetcher.unpin();
+        self.inner.lock().await.analyzed = false;
+        if let Err(e) = self.ensure_analyzed(false).await {
+            tracing::debug!(error = %e, "player.js renewal failed (will retry on demand)");
+        }
+    }
+
     /// Drop the isolate if sig/n haven't been needed for `idle`: the same mint-and-drop policy
     /// the BotGuard isolate uses. The analysis survives, so a rebuild is
     /// a disk-cached player.js plus one injection (~400ms), and STS keeps answering meanwhile.
@@ -287,6 +315,7 @@ impl CipherDeobfuscator {
     /// isolate has no such cost: the exception can go once a Windows run shows it.
     // ponytail: called from the periodic task in boot.rs that already ticks for PoToken.
     pub async fn teardown_if_idle(&self, idle: Duration) {
+        self.renew_if_stale().await;
         if cfg!(target_os = "windows") {
             return;
         }
@@ -308,20 +337,27 @@ impl CipherDeobfuscator {
     /// the analysis alone satisfies `signature_timestamp`. Callers that only need STS pass `false`
     /// and never pay for an isolate (see [`Self::prewarm`]).
     async fn ensure_analyzed(&self, want_bridge: bool) -> Result<(), String> {
-        let epoch = self.config.config_epoch();
-        {
+        let owes_work = async |epoch| {
             let inner = self.inner.lock().await;
             let bridge_ok = inner.bridge.as_ref().is_some_and(|b| b.exists());
-            if !inner.owes_work(epoch, want_bridge, bridge_ok) {
-                return Ok(());
-            }
+            inner.owes_work(epoch, want_bridge, bridge_ok)
+        };
+        if !owes_work(self.config.config_epoch()).await {
+            return Ok(());
         }
+        let _building = self.building.lock().await;
+        let epoch = self.config.config_epoch();
+        if !owes_work(epoch).await {
+            return Ok(()); // done while we waited
+        }
+        let started = Instant::now();
         // Fetch player.js and look up its config — the only way in on the 2025+ players.
         let player = self.fetcher.fetch().await.map_err(|e| e.to_string())?;
         let cfg = self.config.get(&player.hash);
         if cfg.is_none() {
-            // Unknown player hash: pull the registries off the hot path. This run cannot decipher,
-            // and `UNKNOWN_PLAYER_RETRY` is what brings us back here once they have published one.
+            self.fetcher.unpin(); // the re-check should see whatever YouTube serves by then
+                                  // Unknown player hash: pull the registries off the hot path. This run cannot decipher,
+                                  // and `UNKNOWN_PLAYER_RETRY` is what brings us back here once they have published one.
             let config = self.config.clone();
             crate::rt::spawn(async move {
                 config.refresh_rate_limited().await;
@@ -418,7 +454,8 @@ impl CipherDeobfuscator {
         inner.analyzed = true;
         inner.discovered = true;
         inner.unknown_player_at = None;
-        tracing::info!(sig_available, n_available, "cipher analysis complete");
+        let ms = started.elapsed().as_millis() as u64;
+        tracing::info!(sig_available, n_available, ms, "cipher analysis complete");
         Ok(())
     }
 
