@@ -57,7 +57,7 @@ impl HomePage {
     pub(super) fn load_foryou(&mut self, again: bool, cx: &mut Context<Self>) {
         let who = feed_key(&self.state);
         if self.mixes_of != who {
-            foryou::load(&crate::data_dir(), &who);
+            foryou::load(&self.state, &crate::data_dir(), &who);
             self.mixes_of.clone_from(&who);
         }
         self.take_mixes(cx);
@@ -85,7 +85,7 @@ impl HomePage {
         cx.notify();
     }
 
-    fn take_mixes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn take_mixes(&mut self, cx: &mut Context<Self>) {
         let mixes = mix_cards();
         // A mix keeps its id from day to day: what the card shows says whether it is another.
         let face = |i: &BrowseItem| (i.id.clone(), i.title.clone(), i.thumbnail.clone());

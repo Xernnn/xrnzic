@@ -18,6 +18,7 @@ mod notify;
 mod pointer;
 mod probe;
 mod signin;
+mod signin_needs;
 #[cfg(windows)]
 mod takeover;
 #[cfg(windows)]
@@ -89,6 +90,10 @@ fn main() {
     // binary that gets here loaded every library it needs. No window, no profile, nothing else.
     if first.as_deref() == Some(std::ffi::OsStr::new("--self-check")) {
         println!("limusic-native {}", version());
+        // Signing in is the one thing that can still lack a library; the app runs without it.
+        if let Some(needs) = signin_needs::find() {
+            println!("sign-in needs {} ({})", needs.name(), needs.library);
+        }
         return;
     }
     #[cfg(windows)]

@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 
 use crate::cipher::CipherDeobfuscator;
 use crate::potoken::PoTokenGenerator;
+use crate::steps::Steps;
 
 /// Everything the player + UI + media layer need for one track. context/06 PlaybackData.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -172,6 +173,12 @@ fn claim_heal() -> bool {
     true
 }
 
+/// The order the clients' streams are tried in: -1 is the main client's, already answered.
+fn turns(last_idx: isize, main_last: bool) -> impl Iterator<Item = isize> {
+    let main = |on: bool| on.then_some(-1);
+    main(!main_last).into_iter().chain(0..=last_idx).chain(main(main_last))
+}
+
 /// Record a failure, dropping expired entries on the way so the map cannot grow.
 fn blacklist_insert(map: &mut HashMap<String, Instant>, video_id: &str, now: Instant) {
     map.retain(|_, at| now.duration_since(*at) < WEB_REMIX_BLACKLIST_TTL);
@@ -242,6 +249,7 @@ impl Orchestrator {
         disabled: &HashSet<String>,
         follow: bool,
     ) -> Result<PlaybackData, ResolveError> {
+        let steps = Steps::new(video_id);
         let prefer_high = matches!(quality, AudioQuality::High | AudioQuality::Auto);
         let logged_in = self.it.is_logged_in();
         let visitor = self.it.visitor_data();
@@ -252,6 +260,19 @@ impl Orchestrator {
         // Without the uploads-playlist context YouTube hands back upload URLs that expire in about
         // 32 seconds (Metrolist PR #3857). Harmless for ordinary tracks, so scoped to uploads.
         let playlist_id = is_upload.then_some("MLPT");
+
+        // Signing is known to be useless on this machine for now (upstream #960): the main client is
+        // still asked, for the metadata, but its stream goes last. An upload has no other clients.
+        let deferred = !is_upload && self.potoken.refused();
+        // What signing a stream will need gets ready beside the requests below, not after them.
+        if !disabled.contains(MAIN_CLIENT) {
+            if let Some(vd) = &visitor {
+                self.potoken.warm(vd);
+            }
+            if !deferred {
+                self.cipher.warm();
+            }
+        }
 
         // 1. Signature timestamp from the deciphering player.js (context/05).
         let sts = self.cipher.signature_timestamp().await;
@@ -271,18 +292,36 @@ impl Orchestrator {
             .filter(|k| !disabled.contains(*k))
             .any(|k| self.clients.get(k).is_some_and(|c| c.use_web_po_tokens));
         let session_pot_owned = match &visitor {
+            Some(vd) if deferred => self.potoken.session_token_now(vd).await,
             Some(vd) if wants_pot => self.potoken.get_session_po_token(vd).await,
             _ => None,
         };
+        steps.done("token", MAIN_CLIENT);
         let session_pot = session_pot_owned.as_deref();
 
         // 3. Main request as WEB_REMIX (metadata source even when a fallback wins the stream).
-        let mut main_resp = match main_client {
-            Some(c) if !disabled.contains(MAIN_CLIENT) => {
-                self.it.player(c, video_id, playlist_id, sts, session_pot).await.ok()
+        let main = async {
+            match main_client {
+                Some(c) if !disabled.contains(MAIN_CLIENT) => {
+                    self.it.player(c, video_id, playlist_id, sts, session_pot).await.ok()
+                }
+                _ => None,
             }
-            _ => None,
         };
+        // With the main stream out of the running, the client that will stream is asked beside it.
+        let first = order[0];
+        let early = async {
+            let client = self.clients.get(first).filter(|c| {
+                deferred
+                    && !disabled.contains(first)
+                    && !c.use_web_po_tokens
+                    && !c.login_required
+                    && !c.use_signature_timestamp
+            })?;
+            Some(self.player(first, client, video_id, playlist_id, None, None).await)
+        };
+        let (mut main_resp, mut early) = tokio::join!(main, early);
+        steps.done("player", MAIN_CLIENT);
 
         // Which client `main_resp` actually came from — WEB_CREATOR can replace it just below, and
         // a tracking URL has to be pinged as the client that was issued it.
@@ -327,7 +366,8 @@ impl Orchestrator {
         let has_high = main_resp
             .as_ref()
             .and_then(|r| r.streaming_data.as_ref())
-            .is_some_and(|s| s.adaptive_formats.iter().any(is_high));
+            .is_some_and(|s| s.adaptive_formats.iter().any(is_high))
+            && !deferred;
         let mut audio_config_loudness = main_resp.as_ref().and_then(main_loudness);
         // Prefer main's tracking block: a ping sent as WEB_REMIX is what registers the play as a
         // YouTube *Music* one. But `playbackTracking` is only present on an OK response, so when
@@ -348,7 +388,7 @@ impl Orchestrator {
         let mut hls: Option<Candidate> = None;
         let last_idx = order.len() as isize - 1;
 
-        for idx in -1..=last_idx {
+        for idx in turns(last_idx, deferred) {
             let (key, resp): (String, PlayerResponse) = if idx == -1 {
                 // A WEB_REMIX stream that already died in the player is not retried for this
                 // video: it passed HEAD and failed anyway, so validation has nothing left to say.
@@ -387,8 +427,14 @@ impl Orchestrator {
                     continue;
                 }
                 let client_sts = if client.use_signature_timestamp { sts } else { None };
-                let (key, answered, refused) =
-                    self.player(key, client, video_id, playlist_id, client_sts, client_pot).await;
+                let (key, answered, refused) = match early.take().filter(|_| key == first) {
+                    Some(asked) => asked,
+                    None => {
+                        self.player(key, client, video_id, playlist_id, client_sts, client_pot)
+                            .await
+                    }
+                };
+                steps.done("player", key);
                 reached |= answered.is_ok() || refused.is_some();
                 login_wanted |= refused.as_deref() == Some("LOGIN_REQUIRED");
                 match answered {
@@ -483,6 +529,8 @@ impl Orchestrator {
                 continue;
             };
 
+            steps.done("decipher", &key);
+
             // n-transform + &pot= for web clients (context/05, 06). YouTube's own stream hosts
             // only: an RSS-feed podcast's URL is the feed's own host, which must not be handed a
             // PoToken (#294). Uploads stream from `c.youtube.com` and do need both (#308).
@@ -492,7 +540,9 @@ impl Orchestrator {
                     || NEEDS_N_TRANSFORM.contains(&key.as_str()));
             if needs_n {
                 url = self.sign(url, client, video_id, visitor.as_deref()).await;
+                steps.done("sign", &key);
             }
+            let signed = needs_n && url.contains("&pot=");
 
             // Some networks get file URLs that googlevideo cuts off after the first MiB, from
             // every client, signed in or out, while the same audio streams whole as HLS segments
@@ -546,7 +596,11 @@ impl Orchestrator {
             // is not a prediction of anything. Issue #71.
             let headers =
                 stream_headers(client.map(|c| c.user_agent.clone()), self.it.cookie(), is_upload);
-            if self.validate_stream(&url, &headers, content_length(format)).await {
+            let served = self.validate_stream(&url, &headers, content_length(format)).await;
+            steps.done("probe", &key);
+            // A refusal of a stream signed in the rejected class says nothing about the cipher.
+            let explained = signed && !is_upload && self.potoken.judged(served).await;
+            if served {
                 let ping = main_ping.clone().or_else(|| playback_ping(&resp, &key));
                 return Ok(self.build(
                     video_id,
@@ -584,7 +638,7 @@ impl Orchestrator {
                 continue;
             }
 
-            if needs_n {
+            if needs_n && !explained {
                 self.self_heal();
             }
         }
@@ -1271,6 +1325,12 @@ mod tests {
     };
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_refused_main_client_still_gets_the_last_word() {
+        assert_eq!(super::turns(1, false).collect::<Vec<_>>(), [-1, 0, 1]);
+        assert_eq!(super::turns(1, true).collect::<Vec<_>>(), [0, 1, -1]);
+    }
 
     // An RSS-feed podcast streams from the feed's own host (#294), which gets no PoToken. One of
     // the user's own uploads streams from `c.youtube.com` (#308), which needs everything a

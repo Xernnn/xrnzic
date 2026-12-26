@@ -2967,6 +2967,7 @@ impl AppState {
             return false; // user moved on
         }
         let pending = LoadInFlight::new(&self.loading, gen);
+        crate::steps::pressed();
         // The old track's next is not the new one's. Dropped now rather than at the load, so that
         // if the old track ends during the resolve mpv goes idle instead of starting it, and with
         // crossfade on no fade into it begins (`playlist-clear` keeps the playing file and
@@ -3110,6 +3111,7 @@ impl AppState {
                 return false;
             }
         };
+        crate::steps::loaded(&item.video_id, seek.unwrap_or(0.0));
         self.queue.lock().await.loaded(req);
         drop(pending);
         drop(load_guard);
@@ -4965,6 +4967,7 @@ impl AppState {
     /// gated on the `enable_history` setting + being logged in. Best-effort (errors logged).
     /// Every tick also feeds the play's watch time, reported once the ping is out (#764).
     pub async fn on_position(&self, pos: f64) {
+        crate::steps::heard(pos);
         self.record_position(pos);
         self.hear(pos);
         let playing = self.is_playing.load(Ordering::Relaxed);

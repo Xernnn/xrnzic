@@ -39,6 +39,8 @@ pub enum Window {
     ClearFailed,
     /// It never opened, or died: no WebKitGTK or WebView2, or the helper is missing.
     Failed,
+    /// It lacks a library to start with (`crate::signin_needs`).
+    Needs(crate::signin_needs::Needs),
 }
 
 /// Open the sign-in window and wait for it. Dropping the future closes the window.
@@ -57,14 +59,23 @@ pub async fn window(add_account: bool, look: Look) -> Window {
             return Window::Failed;
         }
     };
+    ended(jar, code, crate::signin_needs::find)
+}
+
+fn ended(
+    jar: String,
+    code: Option<i32>,
+    needs: impl FnOnce() -> Option<crate::signin_needs::Needs>,
+) -> Window {
     match code {
         _ if !jar.is_empty() => Window::Jar(jar),
         // Nothing printed is the window closed: macOS's Quit ends it with 0.
         Some(0 | CANCELLED) => Window::Cancelled,
         Some(CLEAR_FAILED) => Window::ClearFailed,
         code => {
-            tracing::warn!(?code, "the sign-in window failed");
-            Window::Failed
+            let needs = (code == Some(crate::signin_needs::LOADER)).then(needs).flatten();
+            tracing::warn!(?code, ?needs, "the sign-in window failed");
+            needs.map_or(Window::Failed, Window::Needs)
         }
     }
 }
@@ -193,6 +204,28 @@ async fn first_jar(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// The loader ends a program that lacks a library with 127: the listener is told which.
+    #[tokio::test]
+    async fn a_missing_library_is_named_not_just_failed() {
+        let gone = || {
+            let library = "libwebkit2gtk-4.1.so.0".to_owned();
+            Some(crate::signin_needs::Needs { library, package: None })
+        };
+        // A lock of its own: this has no window to share the profile with.
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        for (script, named) in [("exit 127", true), ("exit 1", false)] {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script]);
+            let (jar, code) = first_jar(cmd, None, TURN.lock().await).await.unwrap();
+            match ended(jar, code, gone) {
+                Window::Needs(n) => assert!(named && n.name() == "libwebkit2gtk-4.1.so.0"),
+                Window::Failed => assert!(!named, "{script}"),
+                _ => panic!("{script}"),
+            }
+        }
+        assert!(matches!(ended(String::new(), Some(127), || None), Window::Failed));
+    }
 
     /// The app gets the jar at once, the helper keeps the profile while it saves, and a sign-in
     /// window takes it over.

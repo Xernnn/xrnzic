@@ -165,6 +165,7 @@ pub(super) fn sign_in(add_account: bool, window: &mut Window, cx: &mut App) {
                         match ended {
                             Ended::ClearFailed => toast::error(cx, t("nav.add_account_failed")),
                             Ended::Failed => open_cookie(true, window, cx),
+                            Ended::Needs(n) => super::signin_needs::open(&n, window, cx),
                             _ => {}
                         }
                     });

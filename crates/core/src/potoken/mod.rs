@@ -14,8 +14,9 @@
 //! and `progress/KNOWN-ISSUES.md` KI-1.
 
 mod botguard;
+mod keep;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,11 +25,12 @@ use tokio::time::timeout;
 
 use crate::db::{now_secs, Db};
 use crate::http::WEB_UA;
+use keep::Miss;
 
-/// Overall budget for a full bootstrap. Generous because it covers up to `MAX_BOOTSTRAPS` BotGuard
-/// solves (each one a `/Create`, a VM run and a `/GenerateIT`, measured at ~0.8s) while it hunts
-/// for the accepted integrity-token class.
-const MINT_BUDGET: Duration = Duration::from_secs(60);
+/// Overall budget for one song's mint: at most a bootstrap that is already running and one of its
+/// own (each a `/Create`, a VM run and a `/GenerateIT`, measured at ~1.2s). Hunting for the accepted
+/// integrity-token class is [`PoTokenGenerator::warm`]'s, off the song's time.
+const MINT_BUDGET: Duration = Duration::from_secs(20);
 /// Budget for one mint on an already-bootstrapped runtime. Pure JS, no network.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Safety margin before the integrity token's TTL (context/04 §GenerateIT).
@@ -50,6 +52,13 @@ impl Minter {
 /// Where the session token is persisted between runs. Internal: not in `UI_SETTINGS`, so the
 /// webview can neither read nor write it.
 const SESSION_TOKEN_KEY: &str = "potoken_session";
+/// Where the [`Miss`] is.
+const MISS_KEY: &str = "potoken_miss";
+
+/// The running minter's class, in `PoTokenGenerator::live`.
+const LIVE_NONE: u8 = 0;
+const LIVE_REJECTED: u8 = 1;
+const LIVE_ACCEPTED: u8 = 2;
 
 /// Cached session token (context/04: minted from visitorData, ~12h TTL). Lives OUTSIDE the
 /// [`Minter`] so the mint-and-drop idle teardown doesn't force a full BotGuard bootstrap on the
@@ -64,6 +73,11 @@ struct SessionToken {
     session_id: String,
     token: String,
     expires_at: i64,
+    /// From the accepted class. One that is not is good for this run's `/player` calls and is not
+    /// kept: loading it at the next launch used to stand in for a bootstrap, which the first song
+    /// then waited for. Absent on a token an older version kept without knowing.
+    #[serde(default)]
+    accepted: bool,
 }
 
 impl SessionToken {
@@ -80,6 +94,11 @@ pub struct PoTokenGenerator {
     /// Latched once the JS runtime proves unusable — thereafter always degrade to the non-PoToken
     /// clients (context/04 §BadWebViewException).
     runtime_bad: AtomicBool,
+    /// The running minter's class.
+    live: AtomicU8,
+    miss: std::sync::Mutex<Option<Miss>>,
+    /// One [`Self::warm`] at a time.
+    hunting: AtomicBool,
 }
 
 impl PoTokenGenerator {
@@ -89,6 +108,8 @@ impl PoTokenGenerator {
         // costs nothing to load it optimistically and let the normal validity check reject it.
         let stored: Option<SessionToken> =
             db.get_setting(SESSION_TOKEN_KEY).and_then(|raw| serde_json::from_str(&raw).ok());
+        let stored = stored.filter(|t| t.accepted);
+        let miss = db.get_setting(MISS_KEY).and_then(|raw| serde_json::from_str(&raw).ok());
         if let Some(t) = &stored {
             tracing::debug!(
                 expires_in = t.expires_at - now_secs(),
@@ -100,6 +121,9 @@ impl PoTokenGenerator {
             minter: Mutex::new(None),
             session_token: Mutex::new(stored),
             runtime_bad: AtomicBool::new(false),
+            live: AtomicU8::new(LIVE_NONE),
+            miss: std::sync::Mutex::new(miss),
+            hunting: AtomicBool::new(false),
         }
     }
 
@@ -134,6 +158,11 @@ impl PoTokenGenerator {
                 None
             }
         }
+    }
+
+    /// The session token if there is one already, for a song that is not going to wait for it.
+    pub async fn session_token_now(&self, visitor_data: &str) -> Option<String> {
+        self.cached_session_token(visitor_data).await
     }
 
     /// Per-video streaming token for the `&pot=` URL param (context/04). Builds/reuses the
@@ -243,14 +272,17 @@ impl PoTokenGenerator {
         }
     }
 
-    /// Full bootstrap: a BotGuard runtime that landed in the accepted integrity-token class, plus
-    /// the session token it minted on the way (see [`botguard::Minter::spawn`]).
+    /// One bootstrap: a BotGuard runtime in whichever integrity-token class it landed, plus the
+    /// session token it minted on the way (see [`botguard::Minter::spawn`]).
     async fn create_minter(&self, session_id: &str) -> Result<Minter, botguard::Error> {
+        // The one it replaces is freed by the bootstrap itself.
+        self.live.store(LIVE_NONE, Ordering::SeqCst);
         let b = botguard::Minter::spawn(WEB_UA.to_owned(), session_id.to_owned()).await?;
         // One lifetime, two clocks: the minter never outlives this process, so its expiry stays an
         // `Instant`, while the session token is written to disk and needs wall-clock.
         let good_for = Duration::from_secs(b.lifetime_secs).saturating_sub(EXPIRY_MARGIN);
 
+        self.landed(b.accepted);
         self.store_session_token(session_id, b.session_token, good_for).await;
 
         Ok(Minter {
@@ -270,34 +302,119 @@ impl PoTokenGenerator {
             session_id: session_id.to_owned(),
             token,
             expires_at: now_secs() + good_for.as_secs() as i64,
+            accepted: self.live.load(Ordering::SeqCst) == LIVE_ACCEPTED,
         };
-        if let Ok(json) = serde_json::to_string(&token) {
-            self.db.set_setting(SESSION_TOKEN_KEY, &json);
-        }
+        self.keep_token(&token);
         *self.session_token.lock().await = Some(token);
     }
 
-    /// Warm the minter for `visitor_data` (context/04 §startup). Non-fatal.
-    pub async fn prewarm(&self, visitor_data: &str) {
-        if self.runtime_bad.load(Ordering::SeqCst) {
+    /// Between runs only an accepted-class token is worth keeping ([`SessionToken::accepted`]).
+    fn keep_token(&self, token: &SessionToken) {
+        match serde_json::to_string(token) {
+            Ok(json) if token.accepted => {
+                self.db.set_setting(SESSION_TOKEN_KEY, &json);
+            }
+            _ => {
+                self.db.delete_setting(SESSION_TOKEN_KEY);
+            }
+        }
+    }
+
+    /// Have a minter ready for `visitor_data` before a stream has to be signed (context/04
+    /// §startup): at launch, and as a song starts resolving. In the background, and only as many
+    /// bootstraps as [`keep::due`] allows; between two of them a waiting song gets its turn.
+    pub fn warm(self: &Arc<Self>, visitor_data: &str) {
+        if self.runtime_bad.load(Ordering::SeqCst) || self.hunting.swap(true, Ordering::SeqCst) {
             return;
         }
-        // The only reason to prewarm is to have the session token ready before the first /player
-        // call, and one stored by a previous run is exactly that. The per-video streaming path
-        // builds its own minter on demand if it ever needs one, so there is nothing else to warm.
-        if self.cached_session_token(visitor_data).await.is_some() {
-            tracing::info!("PoToken session token still valid — skipping the BotGuard bootstrap");
-            return;
+        let (me, visitor) = (self.clone(), visitor_data.to_owned());
+        crate::rt::spawn(async move {
+            me.hunt(&visitor).await;
+            me.hunting.store(false, Ordering::SeqCst);
+        });
+    }
+
+    async fn hunt(&self, visitor_data: &str) {
+        let session = self.cached_session_token(visitor_data).await.is_some();
+        let live = self.live_class(visitor_data).await;
+        let due = keep::due(live, session, self.miss(), now_secs());
+        for attempt in 1..=due {
+            let mut guard = self.minter.lock().await;
+            // A song may have built one meanwhile.
+            let valid = guard.as_ref().is_some_and(|m| m.valid_for(visitor_data));
+            if valid && self.live.load(Ordering::SeqCst) == LIVE_ACCEPTED {
+                return;
+            }
+            *guard = None;
+            match timeout(CALL_TIMEOUT, self.create_minter(visitor_data)).await {
+                Ok(Ok(m)) => *guard = Some(m),
+                Ok(Err(e)) => return tracing::warn!(error = %e, "PoToken warm-up failed"),
+                Err(_) => return tracing::warn!("PoToken warm-up timed out"),
+            }
+            if self.live.load(Ordering::SeqCst) == LIVE_ACCEPTED {
+                return;
+            }
+            tracing::debug!(attempt, due, "BotGuard landed in the rejected class");
         }
-        let mut guard = self.minter.lock().await;
-        if guard.as_ref().is_some_and(|m| m.valid_for(visitor_data)) {
-            return;
+    }
+
+    /// The running minter's class, `None` when there is none for this session.
+    async fn live_class(&self, visitor_data: &str) -> Option<bool> {
+        let valid = self.minter.lock().await.as_ref().is_some_and(|m| m.valid_for(visitor_data));
+        valid.then(|| self.live.load(Ordering::SeqCst) == LIVE_ACCEPTED)
+    }
+
+    fn miss(&self) -> Option<Miss> {
+        *self.miss.lock().unwrap()
+    }
+
+    fn set_miss(&self, miss: Option<Miss>) {
+        *self.miss.lock().unwrap() = miss;
+        match miss.and_then(|m| serde_json::to_string(&m).ok()) {
+            Some(json) => {
+                self.db.set_setting(MISS_KEY, &json);
+            }
+            None => {
+                self.db.delete_setting(MISS_KEY);
+            }
         }
-        match timeout(MINT_BUDGET, self.create_minter(visitor_data)).await {
-            Ok(Ok(m)) => *guard = Some(m),
-            Ok(Err(e)) => tracing::warn!(error = %e, "PoToken prewarm failed"),
-            Err(_) => tracing::warn!("PoToken prewarm timed out"),
+    }
+
+    /// A bootstrap landed in this class.
+    fn landed(&self, accepted: bool) {
+        self.live.store(if accepted { LIVE_ACCEPTED } else { LIVE_REJECTED }, Ordering::SeqCst);
+        self.set_miss((!accepted).then(|| Miss::again(self.miss(), now_secs())));
+    }
+
+    /// Whether a stream signed now is known to be refused, so the clients that need no token should
+    /// go first.
+    pub fn refused(&self) -> bool {
+        self.live.load(Ordering::SeqCst) != LIVE_ACCEPTED
+            && self.miss().is_some_and(|m| m.refused(now_secs()))
+    }
+
+    /// googlevideo served (or refused) a stream this minter signed. `true` when a refusal is the
+    /// rejected class's doing, which nothing about the cipher or the player will cure.
+    pub async fn judged(&self, served: bool) -> bool {
+        if self.live.load(Ordering::SeqCst) != LIVE_REJECTED {
+            return false;
         }
+        if !served {
+            if let Some(m) = self.miss().filter(|m| !m.refused) {
+                self.set_miss(Some(Miss { refused: true, ..m }));
+            }
+            return true;
+        }
+        // The class arithmetic has drifted: this one is good after all, so it is kept as such.
+        tracing::warn!(
+            "a stream signed in the rejected class was served, ACCEPTED_MAX_IT is stale"
+        );
+        self.landed(true);
+        if let Some(t) = self.session_token.lock().await.as_mut() {
+            t.accepted = true;
+            self.keep_token(t);
+        }
+        false
     }
 
     /// Drop the runtime if it's been idle longer than `idle` — the mint-and-drop memory policy
@@ -308,12 +425,14 @@ impl PoTokenGenerator {
         let mut guard = self.minter.lock().await;
         if guard.as_ref().is_some_and(|m| m.last_used.elapsed() >= idle) {
             *guard = None;
+            self.live.store(LIVE_NONE, Ordering::SeqCst);
             tracing::debug!("BotGuard runtime torn down (idle)");
         }
     }
 
     async fn teardown(&self) {
         *self.minter.lock().await = None;
+        self.live.store(LIVE_NONE, Ordering::SeqCst);
     }
 }
 
@@ -322,7 +441,12 @@ mod tests {
     use super::*;
 
     fn token(session_id: &str, expires_at: i64) -> SessionToken {
-        SessionToken { session_id: session_id.to_owned(), token: "tok".to_owned(), expires_at }
+        SessionToken {
+            session_id: session_id.to_owned(),
+            token: "tok".to_owned(),
+            expires_at,
+            accepted: true,
+        }
     }
 
     /// The self-heal sequence: orchestrator.rs invalidates the session token while the minter is
@@ -334,6 +458,7 @@ mod tests {
     async fn a_session_token_can_be_stored_again_after_invalidation() {
         let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
         let g = PoTokenGenerator::new(db);
+        g.landed(true);
 
         g.store_session_token("vd123", "tok".to_owned(), Duration::from_secs(3600)).await;
         assert_eq!(g.cached_session_token("vd123").await.as_deref(), Some("tok"));
@@ -345,6 +470,59 @@ mod tests {
 
         g.store_session_token("vd123", "tok2".to_owned(), Duration::from_secs(3600)).await;
         assert_eq!(g.cached_session_token("vd123").await.as_deref(), Some("tok2"));
+    }
+
+    /// Upstream #960: a rejected-class token was kept for twelve hours, and every launch in them
+    /// took it for a reason not to look for a better one.
+    #[tokio::test]
+    async fn a_rejected_class_token_is_not_kept_between_runs() {
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let hour = Duration::from_secs(3600);
+
+        let g = PoTokenGenerator::new(db.clone());
+        g.landed(false);
+        g.store_session_token("vd", "bad".to_owned(), hour).await;
+        assert_eq!(g.cached_session_token("vd").await.as_deref(), Some("bad"), "good for this run");
+        assert!(!g.refused(), "nothing has been refused yet");
+        assert!(g.judged(false).await, "a refusal is the class's doing");
+        assert!(g.refused());
+
+        // The next launch: no token, and the refusal is known before a song asks.
+        let g = PoTokenGenerator::new(db.clone());
+        assert_eq!(g.cached_session_token("vd").await, None);
+        assert!(g.refused());
+        assert_eq!(keep::due(None, false, g.miss(), now_secs()), 1, "not eight at every start");
+
+        // An accepted one ends all that, and is kept.
+        g.landed(true);
+        g.store_session_token("vd", "good".to_owned(), hour).await;
+        assert!(!g.refused());
+        assert!(!g.judged(false).await, "a refusal now means something else");
+        let g = PoTokenGenerator::new(db.clone());
+        assert_eq!(g.cached_session_token("vd").await.as_deref(), Some("good"));
+        assert!(!g.refused());
+    }
+
+    #[tokio::test]
+    async fn a_token_an_older_version_kept_is_dropped() {
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let far = now_secs() + 40_000;
+        let old = format!(r#"{{"session_id":"vd","token":"t","expires_at":{far}}}"#);
+        db.set_setting(SESSION_TOKEN_KEY, &old);
+        assert_eq!(PoTokenGenerator::new(db).cached_session_token("vd").await, None);
+    }
+
+    /// The class cut is a measurement, and has moved before: a stream that plays outranks it.
+    #[tokio::test]
+    async fn a_served_stream_makes_its_token_worth_keeping() {
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let g = PoTokenGenerator::new(db.clone());
+        g.landed(false);
+        g.store_session_token("vd", "tok".to_owned(), Duration::from_secs(3600)).await;
+        assert!(!g.judged(true).await);
+        assert_eq!(g.miss(), None);
+        let g = PoTokenGenerator::new(db);
+        assert_eq!(g.cached_session_token("vd").await.as_deref(), Some("tok"));
     }
 
     #[test]

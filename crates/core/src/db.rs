@@ -376,6 +376,9 @@ impl Db {
         if let Err(e) = listen_received_once(&mut conn) {
             tracing::warn!(error = %e, "folding plays synced twice failed, will retry");
         }
+        if let Err(e) = crate::listened::repair(&conn) {
+            tracing::warn!(error = %e, "repairing songs saved with their length as the album failed");
+        }
         // The lyric editor played through the counted player, so every loop over a line while
         // syncing added to the song's time and the Recap filled up with the songs being synced.
         // One play can't be heard for longer than the song, so cap the rows already written.
@@ -1069,6 +1072,20 @@ impl Db {
         )
     }
 
+    /// Like [`Self::own_listens_since`], with the plays linked devices sent among them.
+    pub fn listens_since(&self, since: i64, limit: usize) -> Vec<(i64, i64, String)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT l.played_at, l.secs, s.song_json FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id
+             WHERE l.played_at >= ?1
+               AND l.video_id != '' AND l.video_id NOT LIKE 'LOCAL:%'
+             ORDER BY l.played_at, l.id LIMIT ?2",
+            rusqlite::params![since, limit as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
     /// Plays a linked device sent, as `(video_id, played_at, secs, song_json)`. A play already
     /// received, from this device id or an older one (`listen_received_once`), keeps its longest
     /// time, and a song this device knows keeps its own metadata. False when nothing was saved, so
@@ -1085,10 +1102,7 @@ impl Db {
         let mut conn = self.0.lock().unwrap();
         let Ok(tx) = conn.transaction() else { return false };
         let saved = plays.iter().try_for_each(|(video_id, played_at, secs, json)| {
-            tx.execute(
-                "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
-                [video_id, json],
-            )?;
+            tx.execute(crate::listened::KEEP, [video_id, json])?;
             tx.execute(
                 "INSERT INTO listens(origin, video_id, played_at, secs) VALUES(?1, ?2, ?3, ?4)
                  ON CONFLICT DO UPDATE SET secs = max(secs, excluded.secs)",
@@ -1096,7 +1110,7 @@ impl Db {
             )
             .map(drop)
         });
-        match saved.and_then(|()| tx.commit()) {
+        match saved.and_then(|()| crate::listened::repair(&tx)).and_then(|()| tx.commit()) {
             Ok(()) => true,
             Err(e) => {
                 tracing::warn!(error = %e, "saving a linked device's plays failed");

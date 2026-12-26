@@ -4,7 +4,7 @@
 
 /// xrnzic's own version, apart from Limusic's in Cargo.toml: a merge never conflicts on it, and an
 /// update is offered when this one grows, whichever side the change came from.
-pub const VERSION: &str = "0.2.0";
+pub const VERSION: &str = "0.2.1";
 
 pub const REPO: &str = "https://github.com/Xernnn/xrnzic";
 
@@ -32,6 +32,9 @@ pub fn tag_version(tag: &str) -> Option<&str> {
 /// xrnzic's own words, in English only: Limusic's catalogs belong to its translators. The first part
 /// of a key is never one of theirs, or their tests would look for it there.
 const TEXTS: &[(&str, &str)] = &[
+    ("signin.needs", "Sign-in needs {name}"),
+    ("signin.copy", "Copy"),
+    ("signin.copied", "Copied"),
     ("hiding.hide", "Hide"),
     ("hiding.show", "Show"),
     ("hiding.done", "{name} hidden"),

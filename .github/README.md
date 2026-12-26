@@ -7,6 +7,18 @@ its own, following Limusic's releases. The phone app is
 [xrnzic-android](https://github.com/Xernnn/xrnzic-android). Limusic's own README is
 [here](../README.md).
 
+## Requirements
+
+Linux on x86_64 with glibc 2.39 or newer (Arch, Ubuntu 24.04, Debian 13, Fedora 40), and two libraries
+from your distribution:
+
+| | Arch | Debian, Ubuntu | Fedora |
+|---|---|---|---|
+| to play | `mpv` | `libmpv2` | `mpv-libs` |
+| to sign in | `webkit2gtk-4.1` | `libwebkit2gtk-4.1-0` | `webkit2gtk4.1` |
+
+`./xrnzic-x86_64.AppImage --self-check` says what is missing.
+
 ## Updates
 
 There are two kinds, and they don't get in each other's way.
@@ -40,6 +52,9 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
   `native/src/ui/home/foryou.rs` and `native/src/ui/settings/foryou.rs` show them, and Home comes without
   YouTube's charts until Edit Home shows them. Rules in `docs/xrnzic/for-you.md`.
 - Hiding playlists: `native/src/hiding.rs` and `native/src/ui/hiding.rs`.
+- Starting a song: `crates/core/src/potoken/keep.rs` says when to look for a better token, `steps.rs`
+  logs each step's time ("step", "first audio").
+- What sign-in lacks: `native/src/signin_needs.rs` and `native/src/ui/signin_needs.rs`.
 - `scripts/xrnzic/`, `docs/xrnzic/` and the two `xrnzic` workflows.
 
 Limusic's own workflows are still in `.github/workflows`, switched off in the repo's settings.

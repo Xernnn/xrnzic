@@ -4,7 +4,8 @@
 //! hash pins the exact player we derive the STS from and decipher with (context/05 §3).
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 use regex::Regex;
 
@@ -32,17 +33,45 @@ pub struct PlayerJs {
 
 pub struct PlayerJsFetcher {
     cache_dir: PathBuf,
+    /// The player this process works with, and since when. YouTube hands out two at a time: asked
+    /// again for the isolate, it could name another than the one the `/player` request's timestamp
+    /// came from, and the signature then comes out wrong.
+    pinned: Mutex<Option<(String, Instant)>>,
 }
 
 impl PlayerJsFetcher {
     pub fn new(app_data_dir: &Path) -> Self {
         let cache_dir = app_data_dir.join("cipher_cache");
         let _ = std::fs::create_dir_all(&cache_dir);
-        PlayerJsFetcher { cache_dir }
+        PlayerJsFetcher { cache_dir, pinned: Mutex::new(None) }
     }
 
     /// Return the current `player.js` (cached if fresh, else fetched fresh and cached).
+    /// The pinned one, straight from disk, once there is one.
     pub async fn fetch(&self) -> Result<PlayerJs, Error> {
+        let pinned = self.pinned.lock().unwrap().as_ref().map(|(hash, _)| hash.clone());
+        if let Some(hash) = pinned {
+            let path = self.cache_dir.join(format!("player_{hash}.js"));
+            if let Ok(js) = std::fs::read_to_string(path) {
+                return Ok(PlayerJs { js, hash });
+            }
+        }
+        let player = self.fetch_current().await?;
+        *self.pinned.lock().unwrap() = Some((player.hash.clone(), Instant::now()));
+        Ok(player)
+    }
+
+    /// Ask YouTube for its current player at the next [`fetch`](Self::fetch).
+    pub fn unpin(&self) {
+        *self.pinned.lock().unwrap() = None;
+    }
+
+    /// Whether the pinned player is old enough to ask again.
+    pub fn stale(&self) -> bool {
+        self.pinned.lock().unwrap().as_ref().is_some_and(|(_, at)| at.elapsed() >= CACHE_TTL)
+    }
+
+    async fn fetch_current(&self) -> Result<PlayerJs, Error> {
         let hash = self.current_hash().await?;
         let cached = self.cache_dir.join(format!("player_{hash}.js"));
         if let Some(js) = read_if_fresh(&cached) {
@@ -61,6 +90,7 @@ impl PlayerJsFetcher {
     /// Delete cached `player_*.js` + `current_hash.txt` (NOT the shared config files). context/05.
     /// Forces the next `fetch` to re-download — the self-heal path after a stale-signature 403.
     pub fn invalidate(&self) {
+        self.unpin();
         if let Ok(entries) = std::fs::read_dir(&self.cache_dir) {
             for e in entries.flatten() {
                 let name = e.file_name();
@@ -115,6 +145,24 @@ mod tests {
     fn hash_from_escaped_iframe_api() {
         let body = r#"var scriptUrl='https:\/\/www.youtube.com\/s\/player\/4918c89a\/www-widgetapi.vflset\/www-widgetapi.js';"#;
         assert_eq!(extract_hash(body).as_deref(), Some("4918c89a"));
+    }
+
+    /// Asked twice in a run, YouTube has named two different players: the second answer must not
+    /// replace the one the signature timestamp was read from.
+    #[tokio::test]
+    async fn one_player_for_the_timestamp_and_the_isolate() {
+        let dir = std::env::temp_dir().join(format!("xrnzic-pin-{}", std::process::id()));
+        let f = PlayerJsFetcher::new(&dir);
+        std::fs::write(dir.join("cipher_cache/player_aaaa1111.js"), "one").unwrap();
+        std::fs::write(dir.join("cipher_cache/player_bbbb2222.js"), "two").unwrap();
+        *f.pinned.lock().unwrap() = Some(("aaaa1111".into(), Instant::now()));
+        // No network in this test: only the pinned file can answer.
+        let got = f.fetch().await.unwrap();
+        assert_eq!((got.hash.as_str(), got.js.as_str()), ("aaaa1111", "one"));
+        assert!(!f.stale());
+        f.invalidate();
+        assert!(f.pinned.lock().unwrap().is_none(), "a self-heal asks YouTube again");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
