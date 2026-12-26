@@ -447,7 +447,7 @@ pub fn parse_account_menu(root: &Value) -> AccountInfo {
     let handle = header.and_then(|h| account_text(h.get("channelHandle")));
     let email = header.and_then(|h| account_text(h.get("email")));
     let thumbnail = header.and_then(last_thumbnail);
-    let channel_id = header.and_then(channel_browse_id);
+    let channel_id = header.and_then(channel_browse_id).or_else(|| channel_browse_id(root));
 
     let rc = root.get("responseContext");
     // dataSyncId lives in the response context, not the menu header. context/04A.
@@ -2126,6 +2126,17 @@ mod tests {
         assert_eq!(split_datasync_id("realid||other"), "realid");
         assert_eq!(split_datasync_id("||fallback"), "fallback");
         assert_eq!(split_datasync_id("plain"), "plain");
+    }
+
+    #[test]
+    fn the_channel_is_found_outside_the_account_header_too() {
+        let end = |id: &str| serde_json::json!({ "browseEndpoint": { "browseId": id } });
+        let menu = serde_json::json!({
+            "header": { "activeAccountHeaderRenderer": { "accountName": { "simpleText": "Alex" } } },
+            "sections": [end("FEmusic_history"), end("UCmadeUpAlex")],
+        });
+        let info = parse_account_menu(&menu);
+        assert_eq!(info.channel_id.as_deref(), Some("UCmadeUpAlex"));
     }
 
     #[test]
