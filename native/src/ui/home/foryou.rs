@@ -61,7 +61,8 @@ impl HomePage {
             self.mixes_of.clone_from(&who);
         }
         self.take_mixes(cx);
-        if self.mixing {
+        // Switched off in Edit Home, it asks nothing.
+        if self.mixing || !self.layout.shows(foryou::home::KEY) {
             return;
         }
         self.mixing = true;

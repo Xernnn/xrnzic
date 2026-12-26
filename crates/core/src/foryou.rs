@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use futures_util::stream::{self, StreamExt};
@@ -39,7 +39,8 @@ const MOST_SONGS: usize = 5000;
 
 /// The mixes on screen, by place.
 static MIXES: RwLock<Vec<Mix>> = RwLock::new(Vec::new());
-static BUSY: AtomicBool = AtomicBool::new(false);
+/// One at a time: a second page waits for the first one's answers instead of asking again.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static TRIED: AtomicI64 = AtomicI64::new(0);
 
 /// A mix with its songs. Without a name it is Discover.
@@ -363,14 +364,6 @@ pub fn load(dir: &Path, who: &str) {
     *MIXES.write().unwrap() = if made.who == who { made.mixes } else { Vec::new() };
 }
 
-struct Turn;
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        BUSY.store(false, Ordering::Relaxed);
-    }
-}
-
 /// Makes the mixes of `day` for `who` (the account, or none) if they are not made yet, or draws
 /// them again. True when they changed; on an error the last ones stay.
 pub async fn refresh(
@@ -380,10 +373,7 @@ pub async fn refresh(
     day: i64,
     again: bool,
 ) -> Result<bool, String> {
-    if BUSY.swap(true, Ordering::Relaxed) {
-        return Ok(false);
-    }
-    let _turn = Turn;
+    let _turn = TURN.lock().await;
     let (path, now) = (dir.join("for-you.json"), now_secs());
     let last: Made = read_file(&path);
     let taste = taste(&state.db);
