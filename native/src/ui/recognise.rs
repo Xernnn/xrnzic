@@ -2,7 +2,7 @@
 
 use gpui::{
     div, prelude::*, px, Anchor, AnyElement, App, Context, FontWeight, MouseButton, SharedString,
-    Window,
+    Subscription, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::DropdownMenu as _;
@@ -43,11 +43,14 @@ pub(super) fn title_button() -> impl IntoElement {
 }
 
 fn open(window: &mut Window, cx: &mut App) {
+    let nav = cx.global::<nav::Ui>().nav.clone();
     let board = cx.new(|cx| Board {
         turn: 0,
         listening: false,
         got: None,
         before: recognise::found(&nav::state(cx).db),
+        // "Go to album" in a song's menu: the page is what they want to see now.
+        _nav: cx.observe_in(&nav, window, |_, _, window, cx| window.close_dialog(cx)),
     });
     window.open_dialog(cx, move |dialog, window, cx| {
         widgets::dialog(dialog, window, cx)
@@ -64,6 +67,7 @@ struct Board {
     got: Option<Result<Found, Trouble>>,
     /// Found before, newest first.
     before: Vec<SongItem>,
+    _nav: Subscription,
 }
 
 /// Closed: nothing listens any more.
