@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const KEY = path.join(os.homedir(), '.config/xrnzic/update.key');
+export const KEY = path.join(os.homedir(), '.config/xrnzic/update.pem');
 const b64 = (b) => Buffer.from(b).toString('base64');
 const raw = (pub) => pub.export({ format: 'der', type: 'spki' }).subarray(-32);
 const keyId = (pub) => crypto.createHash('sha256').update(raw(pub)).digest().subarray(0, 8);
