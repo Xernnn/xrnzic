@@ -60,6 +60,7 @@ mod settings;
 mod share;
 mod shortcuts;
 mod sidebar;
+mod signin_needs;
 mod skeleton;
 mod sky;
 mod sleep;
