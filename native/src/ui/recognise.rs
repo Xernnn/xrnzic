@@ -174,14 +174,19 @@ fn row(id: String, song: &SongItem, cx: &App) -> AnyElement {
                 ),
         )
         .child(
-            button(SharedString::from(format!("{id}-more")))
-                .ghost()
-                .icon(Icon::new(Hi("MoreVerticalIcon")))
-                .size(px(32.))
+            // The guard is around the button, not on it: the menu opens on the same press.
+            div()
+                .flex_none()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
-                    tracks::track_menu(m, &asked, tracks::From::List, window, cx)
-                }),
+                .child(
+                    button(SharedString::from(format!("{id}-more")))
+                        .ghost()
+                        .icon(Icon::new(Hi("MoreVerticalIcon")))
+                        .size(px(32.))
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
+                            tracks::track_menu(m, &asked, tracks::From::List, window, cx)
+                        }),
+                ),
         )
         .into_any_element()
 }
