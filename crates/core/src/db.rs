@@ -1069,6 +1069,20 @@ impl Db {
         )
     }
 
+    /// Like [`Self::own_listens_since`], with the plays linked devices sent among them.
+    pub fn listens_since(&self, since: i64, limit: usize) -> Vec<(i64, i64, String)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT l.played_at, l.secs, s.song_json FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id
+             WHERE l.played_at >= ?1
+               AND l.video_id != '' AND l.video_id NOT LIKE 'LOCAL:%'
+             ORDER BY l.played_at, l.id LIMIT ?2",
+            rusqlite::params![since, limit as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
     /// Plays a linked device sent, as `(video_id, played_at, secs, song_json)`. A play already
     /// received, from this device id or an older one (`listen_received_once`), keeps its longest
     /// time, and a song this device knows keeps its own metadata. False when nothing was saved, so

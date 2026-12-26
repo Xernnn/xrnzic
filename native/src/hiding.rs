@@ -6,13 +6,13 @@ use std::sync::RwLock;
 
 use innertube::BrowseItem;
 use limusic_core::db::Db;
+use limusic_core::devicelink::xrnzic::{self, HIDDEN_KEY as ONES_KEY};
 use limusic_core::state::ON_REPEAT_ID;
 
-/// The playlists hidden one by one, as cards, so Settings can list them without the library.
-const ONES_KEY: &str = "xrnzic_hidden_playlists";
 /// "1" keeps the sidebar's "Your library" list away.
 const LIST_KEY: &str = "xrnzic_hide_sidebar_list";
 
+/// The playlists hidden one by one, as cards, so Settings can list them without the library.
 static ONES: RwLock<Vec<BrowseItem>> = RwLock::new(Vec::new());
 static LIST: AtomicBool = AtomicBool::new(false);
 static CHANGES: AtomicU64 = AtomicU64::new(0);
@@ -55,6 +55,7 @@ pub fn set_one(db: &Db, item: &BrowseItem, hide: bool) {
         Ok(json) => db.set_setting(ONES_KEY, &json),
         Err(e) => tracing::warn!("hiding: could not keep the list: {e}"),
     }
+    xrnzic::hiding_changed(db);
     changed();
 }
 
@@ -65,6 +66,13 @@ pub fn list_hidden() -> bool {
 pub fn hide_list(db: &Db, on: bool) {
     db.set_setting(LIST_KEY, if on { "1" } else { "0" });
     LIST.store(on, Relaxed);
+}
+
+/// Another device's choice arrived.
+pub fn reload(db: &Db) {
+    load(db);
+    crate::model::load_hidden(db);
+    changed();
 }
 
 pub fn changed() {

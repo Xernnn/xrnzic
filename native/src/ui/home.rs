@@ -280,6 +280,7 @@ impl HomePage {
             this.load_recents();
             this.splice_own(Own::Shortcuts);
             this.rehide(cx);
+            this.take_mixes(cx);
             if limusic_core::foryou::stale() {
                 this.load_foryou(false, cx);
             }

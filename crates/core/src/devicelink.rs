@@ -31,6 +31,7 @@ use crate::db::Db;
 use crate::listentogether::{backoff_delay, connect_ws, shareable, stored_url, DEFAULT_SERVER};
 
 mod sync;
+pub use sync::xrnzic;
 
 /// What the player has to do for the link. Drained by the bridge task in `lib.rs`.
 #[derive(Debug, Clone)]
@@ -977,7 +978,7 @@ async fn claim(server: &str, code: &str) -> Result<String, &'static str> {
     reply
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

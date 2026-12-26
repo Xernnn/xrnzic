@@ -1335,6 +1335,7 @@ impl Settings {
         let switch = rows::switch(format!("hide-{name}"), on, move |on, _, cx| {
             st.db.set_setting(key, if on { "1" } else { "0" });
             crate::model::set_hidden(key, on);
+            limusic_core::devicelink::xrnzic::hiding_changed(&st.db);
             cx.global::<Ui>().library.clone().update(cx, |_, cx| cx.notify());
             redraw(&view, cx);
         });

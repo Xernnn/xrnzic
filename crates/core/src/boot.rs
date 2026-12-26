@@ -339,6 +339,7 @@ impl Engine {
             let st = app_state.clone();
             let rejected = st.it.session_rejected();
             let rotated = st.it.cookie_changed();
+            rt::spawn(crate::devicelink::xrnzic::run(st.clone()));
             rt::spawn(async move {
                 // Ask once, up front, rather than waiting for whatever the UI happens to request
                 // first: the app can start straight to the tray, with nothing on screen to run into
@@ -350,7 +351,10 @@ impl Engine {
                         // nobody to answer a wait yet, and a dead session would stall the healer's
                         // own startup for the whole timeout. Its 401 raises the flag instead, and
                         // the loop picks that up on entry.
-                        let _ = innertube::without_healing(st.it.account_menu(client)).await;
+                        let me = innertube::without_healing(st.it.account_menu(client)).await;
+                        if let Ok(me) = me {
+                            crate::devicelink::xrnzic::met(&st, &me);
+                        }
                     }
                 }
                 // Google rolls its short-lived tokens on the requests the app makes, so an idle

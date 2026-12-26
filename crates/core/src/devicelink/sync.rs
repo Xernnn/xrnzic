@@ -24,6 +24,8 @@ use serde_json::{json, Value};
 
 use super::{now_ms, LinkSession};
 
+pub mod xrnzic;
+
 /// Plays per `sync_plays`: about 100 KB, well under the server's 256 KiB message cap.
 const PAGE: usize = 200;
 /// Per linked device: `{id: {share, plays_since}}`.
@@ -57,6 +59,8 @@ pub(super) struct SyncState {
     heard: HashMap<String, Heard>,
     /// Per device, the newest own play sent to it; the next push starts there.
     sent_up_to: HashMap<String, i64>,
+    /// Per device, when the mixes it is known to have were made (`xrnzic`).
+    mixes: HashMap<String, i64>,
     /// A device that speaks sync and hasn't been answered yet.
     prompt: Option<String>,
     /// The UI's recent searches (`{items, removed, cleared_at_ms}`) and look, as last pushed.
@@ -210,6 +214,7 @@ impl LinkSession {
                 }
                 if sharing && h.history {
                     self.send_plays(from, since);
+                    self.send_all(from);
                 }
                 if sharing && h.searches {
                     self.send_searches(from);
@@ -227,6 +232,7 @@ impl LinkSession {
             "sync_searches" if sharing => {
                 let _ = self.app.emit("link-sync-searches", a);
             }
+            xrnzic::KIND if sharing => self.receive_shared(from, a),
             "sync_theme" if self.match_theme() => {
                 let at = a.get("at_ms").and_then(Value::as_i64).unwrap_or(0);
                 if at > self.theme_at() {

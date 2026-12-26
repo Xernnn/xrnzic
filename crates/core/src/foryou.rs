@@ -2,18 +2,21 @@
 //! the rules, which the phone app follows too; `mix` does their arithmetic, this asks YouTube and
 //! keeps the answers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use futures_util::stream::{self, StreamExt};
 use innertube::{BrowseItem, InnerTube, PlaylistPage, Session, SongItem};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{now_secs, Db};
+use crate::devicelink::xrnzic::{self, wire};
 use crate::state::{is_local_playlist, AppState, ON_REPEAT_ID};
-use crate::writes::{add_to_local_playlist, create_playlist, playlist_row, LIKED_MUSIC_ID};
+use crate::writes::{
+    add_to_local_playlist, create_playlist, playlist_row, require_login, LIKED_MUSIC_ID,
+};
 
 pub mod home;
 pub mod mix;
@@ -22,7 +25,7 @@ pub mod mix;
 /// because no YouTube link leads to it.
 const PREFIX: &str = "LOCALFORYOU:";
 /// The playlists picked as taste, as a JSON list of ids. Empty: every one the listener owns.
-const TASTE_KEY: &str = "foryou_taste";
+pub(crate) const TASTE_KEY: &str = "foryou_taste";
 /// How often each song was skipped within `SKIP_SECS`, as a JSON list of `(id, times)`.
 const SKIPS_KEY: &str = "foryou_skips";
 
@@ -46,6 +49,8 @@ static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static TRIED: AtomicI64 = AtomicI64::new(0);
 /// A playlist was brought in since the mixes were made: they are drawn again at once.
 static STALE: AtomicBool = AtomicBool::new(false);
+/// `for-you.json` is read, changed and written under it.
+static FILE: Mutex<()> = Mutex::new(());
 
 /// A mix with its songs. Without a name it is Discover.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -54,16 +59,27 @@ pub struct Mix {
     pub songs: Vec<SongItem>,
 }
 
-/// What `for-you.json` holds: the last mixes, and what they were made for.
+/// What `for-you.json` holds: the last mixes, and what they were made for. From another device
+/// they name nobody in `who`, only the account both have.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Made {
     who: String,
+    /// [`xrnzic::account`] when they were made.
+    account: Option<String>,
+    made_ms: i64,
     day: i64,
     /// How often the day's draw was made again.
     again: u64,
     taste: Vec<String>,
     mixes: Vec<Mix>,
+}
+
+impl Made {
+    fn is_for(&self, who: &str, account: Option<&str>) -> bool {
+        self.who == who
+            || (self.who.is_empty() && self.account.is_some() && self.account.as_deref() == account)
+    }
 }
 
 /// Each seed's answer and when it came.
@@ -126,6 +142,11 @@ pub fn taste(db: &Db) -> Vec<String> {
 }
 
 pub fn set_taste(db: &Db, ids: &[String]) {
+    put_taste(db, ids);
+    xrnzic::taste_changed(db);
+}
+
+pub(crate) fn put_taste(db: &Db, ids: &[String]) {
     db.set_setting(TASTE_KEY, &serde_json::json!(ids).to_string());
     TRIED.store(0, Ordering::Relaxed);
 }
@@ -183,6 +204,31 @@ pub(crate) fn skipped(db: &Db, video_id: &str, heard: f64) {
     if let Err(e) = kept {
         tracing::warn!("for you: could not note a skip: {e}");
     }
+    xrnzic::changed();
+}
+
+/// Every song's skips, for the other devices.
+pub(crate) fn skips(db: &Db) -> BTreeMap<String, u32> {
+    parse_skips(db.get_setting(SKIPS_KEY).as_deref()).into_iter().collect()
+}
+
+/// Skips counted on another device: the larger number of each song is kept.
+pub(crate) fn more_skips(db: &Db, more: &BTreeMap<&String, &u32>) {
+    let kept = db.update_setting(SKIPS_KEY, |stored| {
+        let mut all = parse_skips(stored);
+        for (id, times) in more {
+            match all.iter_mut().find(|(known, _)| known == *id) {
+                Some((_, n)) => *n = (*n).max(**times),
+                None => all.push(((*id).clone(), **times)),
+            }
+        }
+        let over = all.len().saturating_sub(SKIPS_KEPT);
+        all.drain(..over);
+        serde_json::to_string(&all).ok()
+    });
+    if let Err(e) = kept {
+        tracing::warn!("for you: could not note another device's skips: {e}");
+    }
 }
 
 fn parse_skips(stored: Option<&str>) -> Vec<(String, u32)> {
@@ -205,10 +251,10 @@ fn counts(secs: i64, duration: Option<&str>) -> bool {
     secs >= SKIP_SECS as i64 && (half || secs >= 120)
 }
 
-/// The songs played on this machine lately, newest first, each once.
+/// The songs played lately, here or on a linked device, newest first, each once.
 fn plays(db: &Db, now: i64) -> Vec<SongItem> {
     let mut seen = HashSet::new();
-    let all = db.own_listens_since(now - PLAYS_DAYS * DAY, 50_000);
+    let all = db.listens_since(now - PLAYS_DAYS * DAY, 50_000);
     all.into_iter()
         .rev()
         .filter_map(|(_, secs, json)| Some((secs, serde_json::from_str::<SongItem>(&json).ok()?)))
@@ -393,9 +439,66 @@ fn write_file(path: &Path, value: &impl Serialize) {
 }
 
 /// Puts the last mixes made for `who` in place. Called as Home opens, before anything is asked.
-pub fn load(dir: &Path, who: &str) {
+pub fn load(state: &AppState, dir: &Path, who: &str) {
     let made: Made = read_file(&dir.join("for-you.json"));
-    *MIXES.write().unwrap() = if made.who == who { made.mixes } else { Vec::new() };
+    let theirs = made.is_for(who, xrnzic::account(state).as_deref());
+    *MIXES.write().unwrap() = if theirs { made.mixes } else { Vec::new() };
+}
+
+/// The file the window's [`refresh`] writes, beside the database.
+fn file(state: &AppState) -> std::path::PathBuf {
+    state.covers_dir().with_file_name("for-you.json")
+}
+
+/// The last mixes, for the other devices of the account signed in now.
+pub(crate) fn held(state: &AppState) -> Option<wire::Mixes> {
+    let made: Made = read_file(&file(state));
+    let account = xrnzic::account(state)?;
+    if made.made_ms == 0 || made.mixes.is_empty() || made.account.as_ref() != Some(&account) {
+        return None;
+    }
+    let list = |m: Mix| wire::List {
+        discover: m.name.is_none(),
+        title: m.name.unwrap_or_else(|| "Discover".into()),
+        songs: m.songs,
+    };
+    let lists = made.mixes.into_iter().map(list).collect();
+    Some(wire::Mixes { made_ms: made.made_ms, day: wire::day_name(made.day), account, lists })
+}
+
+/// Another device's mixes in place of the ones here, which are older.
+pub(crate) fn arrived(state: &AppState, theirs: wire::Mixes) {
+    let made = received(theirs, taste(&state.db));
+    let _file = FILE.lock().unwrap();
+    write_file(&file(state), &made);
+    *MIXES.write().unwrap() = made.mixes;
+}
+
+fn received(theirs: wire::Mixes, taste: Vec<String>) -> Made {
+    let mix = |l: wire::List| Mix {
+        name: (!l.discover).then_some(l.title),
+        songs: l.songs.into_iter().map(playlist_row).collect(),
+    };
+    Made {
+        who: String::new(),
+        account: Some(theirs.account),
+        made_ms: theirs.made_ms,
+        day: wire::day_number(&theirs.day).unwrap_or(0),
+        // A new draw here must not be the one the other device just made.
+        again: (theirs.made_ms & 0x7fff) as u64,
+        taste,
+        mixes: theirs.lists.into_iter().map(mix).collect(),
+    }
+}
+
+/// The taste changed on another device, which draws again itself: the mixes here stay the day's.
+pub(crate) fn taste_arrived(state: &AppState) {
+    let _file = FILE.lock().unwrap();
+    let mut made: Made = read_file(&file(state));
+    if !made.mixes.is_empty() {
+        made.taste = taste(&state.db);
+        write_file(&file(state), &made);
+    }
 }
 
 /// Makes the mixes of `day` for `who` (the account, or none) if they are not made yet, or draws
@@ -412,7 +515,8 @@ pub async fn refresh(
     let last: Made = read_file(&path);
     let taste = taste(&state.db);
     let again = again || STALE.swap(false, Ordering::Relaxed);
-    let same = last.who == who && last.day == day && last.taste == taste;
+    let account = xrnzic::account(state);
+    let same = last.is_for(who, account.as_deref()) && last.day == day && last.taste == taste;
     if !again && same && !last.mixes.is_empty() {
         return Ok(false);
     }
@@ -469,9 +573,20 @@ pub async fn refresh(
     for song in mixes.iter_mut().flat_map(|m| &mut m.songs) {
         *song = playlist_row(std::mem::take(song));
     }
-    let made = Made { who: who.to_owned(), day, again: draw, taste, mixes };
-    write_file(&path, &made);
-    *MIXES.write().unwrap() = made.mixes;
+    {
+        let _file = FILE.lock().unwrap();
+        let there: Made = read_file(&path);
+        // Today's came from another device meanwhile, and are on screen.
+        let came = there.made_ms > last.made_ms && there.day == day;
+        if came && !again && there.is_for(who, account.as_deref()) {
+            return Ok(true);
+        }
+        let made_ms = wire::stamp(there.made_ms, crate::devicelink::now_ms());
+        let made = Made { who: who.to_owned(), account, made_ms, day, again: draw, taste, mixes };
+        write_file(&path, &made);
+        *MIXES.write().unwrap() = made.mixes;
+    }
+    xrnzic::changed();
     Ok(true)
 }
 
@@ -486,10 +601,39 @@ async fn keep(state: &Arc<AppState>, title: &str, songs: Vec<SongItem>) -> Resul
     Ok(id)
 }
 
-/// Copies the list at `id`, a mix or a YouTube playlist, whole. Answers the new playlist's id.
+/// A new private playlist in the account holding `songs`, so it is on every device. Answers its
+/// page id.
+async fn keep_in_account(
+    state: &Arc<AppState>,
+    title: &str,
+    songs: &[SongItem],
+) -> Result<String, String> {
+    let ids: Vec<String> = songs.iter().map(|s| s.video_id.clone()).collect();
+    if ids.is_empty() {
+        return Err("There are no songs in that.".into());
+    }
+    let id = create_playlist(state, title, false).await?;
+    let added = state.it.playlist_add_many(require_login(state)?, &id, &ids).await;
+    if let Err(e) = added {
+        // YouTube takes the songs whole or not at all: no empty playlist stays behind.
+        if let Err(e) = state.it.delete_playlist(require_login(state)?, &id).await {
+            tracing::warn!("for you: an empty playlist stayed in the account: {e}");
+        }
+        return Err(e.to_string());
+    }
+    TRIED.store(0, Ordering::Relaxed);
+    Ok(if id.starts_with("VL") { id } else { format!("VL{id}") })
+}
+
+/// Copies the list at `id`, a mix or a YouTube playlist, whole: to the account, or signed out to
+/// this machine. Answers the new playlist's id.
 pub async fn copy(state: &Arc<AppState>, id: &str, title: &str) -> Result<String, String> {
     let (named, songs) = read(state, id).await?;
-    keep(state, if title.trim().is_empty() { &named } else { title }, songs).await
+    let title = if title.trim().is_empty() { &named } else { title };
+    if state.it.is_logged_in() {
+        return keep_in_account(state, title, &songs).await;
+    }
+    keep(state, title, songs).await
 }
 
 /// Copies the playlist behind a pasted link to one kept on this machine, and counts it as taste.
@@ -551,6 +695,48 @@ mod tests {
         play("LOCAL:file", now - DAY, 180);
         let ids: Vec<String> = plays(&d, now).into_iter().map(|s| s.video_id).collect();
         assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn plays_from_a_linked_device_count() {
+        let (d, now) = (db(), 200 * DAY);
+        let json = serde_json::to_string(&song("theirs", "3:00")).unwrap();
+        d.save_received_listens("phone", &[("theirs".into(), now - DAY, 180, json)]);
+        assert_eq!(plays(&d, now)[0].video_id, "theirs");
+        assert!(d.own_listens_since(0, 9).is_empty(), "and are never sent back as ours");
+    }
+
+    #[test]
+    fn mixes_from_another_device_are_the_accounts() {
+        let theirs = wire::Mixes {
+            made_ms: 1_769_800_002_000,
+            day: "2026-01-31".into(),
+            account: "a7dec8dd287b4ae4".into(),
+            lists: vec![
+                wire::List {
+                    discover: true,
+                    title: "Discover".into(),
+                    songs: vec![song("a", "1:00")],
+                },
+                wire::List {
+                    discover: false,
+                    title: "Both".into(),
+                    songs: vec![song("b", "1:00")],
+                },
+            ],
+        };
+        let made = received(theirs, Vec::new());
+        assert_eq!((made.day, made.mixes.len()), (739_647, 2));
+        assert_eq!(
+            (made.mixes[0].name.as_deref(), made.mixes[1].name.as_deref()),
+            (None, Some("Both"))
+        );
+        assert!(made.is_for("UCme|en", Some("a7dec8dd287b4ae4")));
+        assert!(!made.is_for("UCme|en", Some("")) && !made.is_for("UCme|en", None));
+        // One made here is its maker's only.
+        let own =
+            Made { who: "UCme|en".into(), account: Some(String::new()), ..Default::default() };
+        assert!(own.is_for("UCme|en", None) && !own.is_for("|en", Some("")));
     }
 
     #[test]

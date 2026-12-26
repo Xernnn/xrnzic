@@ -2,7 +2,9 @@
 
 use gpui::{prelude::*, px, AnyElement, App};
 use gpui_component::Icon;
+use innertube::BrowseItem;
 use innertube::PlaylistPage;
+use limusic_core::devicelink::xrnzic;
 use limusic_core::foryou;
 use limusic_core::state::{is_local_playlist, ON_REPEAT_ID};
 
@@ -16,8 +18,8 @@ pub(super) fn source(id: &str) -> Option<String> {
     (id != ON_REPEAT_ID && !foryou::is_mix(id)).then(|| id.to_owned())
 }
 
-/// The header's Save: a mix, or signed out a playlist opened from a link, becomes a playlist kept
-/// on this machine.
+/// The header's Save: a mix, or signed out a playlist opened from a link, becomes a playlist of
+/// one's own.
 pub(super) fn keep_button(id: &str, page: &PlaylistPage, cx: &App) -> Option<AnyElement> {
     let signed_out = !nav::state(cx).it.is_logged_in();
     let theirs = signed_out && !is_local_playlist(id) && id != ON_REPEAT_ID;
@@ -37,11 +39,13 @@ pub(super) fn keep_button(id: &str, page: &PlaylistPage, cx: &App) -> Option<Any
 
 fn keep(id: String, title: String, cx: &mut App) {
     let st = nav::state(cx);
+    let named = title.clone();
     let job = limusic_core::rt::spawn(async move { foryou::copy(&st, &id, &title).await });
     cx.spawn(async move |cx| {
         let kept = job.await.unwrap_or_else(|e| Err(e.to_string()));
         cx.update(|cx| match kept {
-            Ok(_) => kept_one(cx),
+            Ok(id) if is_local_playlist(&id) => kept_one(cx),
+            Ok(id) => kept_in_account(id, named, cx),
             Err(e) => toast::error(cx, e),
         });
     })
@@ -57,4 +61,31 @@ pub(super) fn kept_one(cx: &mut App) {
         cx.notify();
     });
     toast::success(cx, t("foryou.kept"));
+}
+
+/// A playlist was made in the account: it is listed before the library is read again.
+fn kept_in_account(id: String, title: String, cx: &mut App) {
+    let me = nav::state(cx).account_snapshot()["name"].as_str().map(|n| format!("{n} \u{2022}"));
+    let card =
+        BrowseItem { kind: "playlist", id, title, subtitle: me, ..super::detail::header_item() };
+    let library = cx.global::<nav::Ui>().library.clone();
+    library.update(cx, |l, cx| {
+        l.add_made(card);
+        cx.notify();
+    });
+    toast::success(cx, t("foryou.kept"));
+}
+
+/// What a linked device sent is on screen at once, and who is signed in decides whose mixes come.
+pub(super) fn on_event(name: &str, v: &serde_json::Value, cx: &mut App) {
+    match name {
+        xrnzic::ARRIVED => {
+            if v["hiding"].as_bool() == Some(true) {
+                crate::hiding::reload(&nav::state(cx).db);
+            }
+            super::hiding::spread(cx);
+        }
+        "auth-changed" => nav::state(cx).link.greet_again(),
+        _ => {}
+    }
 }
