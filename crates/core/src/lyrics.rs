@@ -1123,8 +1123,11 @@ const LRCRED_ROOT: &str = "https://lrc.red";
 
 /// Lrc.Red's terms want a User-Agent naming the app with a link and a contact email, and a link
 /// back wherever its lyrics show (the source picker's row).
-const LRCRED_UA: &str =
-    concat!("Limusic v", env!("CARGO_PKG_VERSION"), " (xrnzic; https://github.com/Xernnn/xrnzic)");
+const LRCRED_UA: &str = concat!(
+    "Limusic v",
+    env!("CARGO_PKG_VERSION"),
+    " (xrnzic; https://github.com/Xernnn/xrnzic; lrc.slimness499@passmail.net)"
+);
 
 fn lrcred(url: String) -> reqwest::RequestBuilder {
     crate::http::client().get(url).header("User-Agent", LRCRED_UA)
