@@ -37,8 +37,11 @@ impl Track {
     }
 }
 
+/// As names are compared: YouTube writes one artist "Vũ" here and "Vũ." there. One of nothing but
+/// signs ("!!!") keeps them.
 fn fold(s: &str) -> String {
-    s.trim().to_lowercase()
+    let words = s.trim_matches(|c: char| !c.is_alphanumeric());
+    if words.is_empty() { s.trim() } else { words }.to_lowercase()
 }
 
 /// A seed and what YouTube plays after it, nearest first, the seed itself left out.
@@ -162,7 +165,9 @@ fn ranked(radios: &[&Radio], keep: impl Fn(&Track) -> bool) -> Vec<Track> {
     let mut list: Vec<(f64, &Track)> = score.into_values().collect();
     // By id between equals, or the order would change from run to run.
     list.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
-    list.into_iter().map(|(_, s)| s.clone()).collect()
+    // One id under two titles is one song.
+    let mut ids = HashSet::new();
+    list.into_iter().filter(|(_, s)| ids.insert(&s.id)).map(|(_, s)| s.clone()).collect()
 }
 
 fn capped(songs: &[Track], most: usize) -> Vec<Track> {
@@ -193,13 +198,14 @@ fn familiar(group: &[&Radio], own: &Own) -> Vec<Track> {
 /// their own playlist.
 fn blend(known: &[Track], new: &[Track]) -> Vec<String> {
     let mut per: HashMap<String, usize> = HashMap::new();
-    let mut seen = HashSet::new();
+    let (mut seen, mut ids) = (HashSet::new(), HashSet::new());
     let mut next = |from: &mut std::slice::Iter<Track>| {
         from.find(|s| {
             let n = per.entry(s.by()).or_default();
-            if *n >= PER_ARTIST || !seen.insert(s.song()) {
+            if *n >= PER_ARTIST || ids.contains(&s.id) || !seen.insert(s.song()) {
                 return false;
             }
+            ids.insert(s.id.clone());
             *n += 1;
             true
         })
@@ -377,6 +383,30 @@ mod tests {
         assert_eq!(known, (0..40).step_by(4).collect::<Vec<_>>());
         let loud: Vec<Track> = (0..9).map(|i| song(&format!("z{i}"), "Loud")).collect();
         assert_eq!(capped(&loud, 40).len(), 3);
+    }
+
+    #[test]
+    fn a_song_written_two_ways_is_in_a_mix_once() {
+        // Played here lately but in no taste playlist, so another radio's row of it is new too.
+        let (seed, played) = (song("s", "Vũ"), song("p", "Chillies"));
+        let row = Track { title: "Song p (Live)".into(), ..song("p", "Chillies & Guest") };
+        let near = songs("n", 4);
+        let one = radio(seed.clone(), vec![vec![row], near.clone()].concat());
+        let two = radio(played.clone(), near);
+        let (taste, plays, skipped) = ([seed], [played], HashSet::new());
+        let mixes = build(&[one, two], &Own { taste: &taste, plays: &plays, skipped: &skipped });
+        let mix = &mixes.last().unwrap().songs;
+        assert_eq!(mix.iter().filter(|id| *id == "p").count(), 1, "{mix:?}");
+    }
+
+    #[test]
+    fn a_name_is_the_same_with_a_full_stop() {
+        assert_eq!(fold("Vũ."), fold(" vũ"));
+        assert_ne!(fold("!!!"), fold("???"));
+        let taste = [song("s", "Vũ")];
+        let r = radio(taste[0].clone(), vec![song("a", "Vũ."), song("n", "New")]);
+        let mixes = build(&[r], &plain(&taste, &HashSet::new()));
+        assert_eq!(mixes[0].songs, ["n"]);
     }
 
     #[test]
