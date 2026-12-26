@@ -28,6 +28,7 @@ mod effects;
 mod episode;
 mod equalizer;
 mod folders;
+mod foryou;
 mod grid;
 mod history;
 mod home;

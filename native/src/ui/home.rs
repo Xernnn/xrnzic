@@ -36,6 +36,7 @@ use crate::model::{hidden, Playback, Queue};
 use crate::theme;
 
 mod edit;
+mod foryou;
 
 enum Status {
     Loading,
@@ -78,6 +79,11 @@ pub struct HomePage {
     /// Around this hour: the songs this device plays at this time of day.
     hour: Vec<BrowseItem>,
     hour_scroll: ScrollHandle,
+    /// For you (`foryou`): the mixes, whose they are, and whether new ones are being made.
+    mixes: Vec<BrowseItem>,
+    mixes_scroll: ScrollHandle,
+    mixes_of: String,
+    mixing: bool,
     /// Your artists: the artists this device played most this week, or this month when the week
     /// has too few, as the lineup's posters; and whether it is the month (D68).
     lineup: Vec<cards::Poster>,
@@ -125,6 +131,7 @@ pub struct HomePage {
 /// switch off in Edit Home, as they can YouTube's shelves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Own {
+    ForYou,
     Shortcuts,
     Picks,
     Jump,
@@ -136,7 +143,8 @@ enum Own {
 
 impl Own {
     /// As Home comes: Shortcuts under the chips, Top picks, then the rows from this device's plays.
-    const ALL: [Own; 7] = [
+    const ALL: [Own; 8] = [
+        Own::ForYou,
         Own::Shortcuts,
         Own::Picks,
         Own::Jump,
@@ -149,6 +157,7 @@ impl Own {
     /// The key Edit Home keeps it under. A YouTube title never starts with `@`.
     fn key(self) -> &'static str {
         match self {
+            Own::ForYou => limusic_core::foryou::home::KEY,
             Own::Shortcuts => "@shortcuts",
             Own::Picks => "@picks",
             Own::Jump => "@recent",
@@ -281,7 +290,7 @@ impl HomePage {
         })
         .detach();
         let from = source(queue.read(cx));
-        let layout = home_layout::load(&state.db);
+        let layout = limusic_core::foryou::home::placed(home_layout::load(&state.db));
         let kept = kept_shelves(&feed_key(&state));
         let mut page = HomePage {
             state,
@@ -305,6 +314,10 @@ impl HomePage {
             rotation_scroll: ScrollHandle::new(),
             hour: Vec::new(),
             hour_scroll: ScrollHandle::new(),
+            mixes: Vec::new(),
+            mixes_scroll: ScrollHandle::new(),
+            mixes_of: String::new(),
+            mixing: false,
             lineup: Vec::new(),
             lineup_month: false,
             stories: Vec::new(),
@@ -442,6 +455,7 @@ impl HomePage {
     /// Whether `own` has anything to show.
     fn shows_own(&self, own: Own) -> bool {
         match own {
+            Own::ForYou => !self.mixes.is_empty(),
             Own::Shortcuts => true,
             Own::Picks => !self.picks.is_empty(),
             Own::Jump => !self.recents.is_empty(),
@@ -471,6 +485,7 @@ impl HomePage {
         if self.selected.is_none() {
             self.load_rotation(cx);
             self.load_hour(cx);
+            self.load_foryou(false, cx);
             self.load_artists(cx);
         }
     }
@@ -527,6 +542,7 @@ impl HomePage {
             });
             self.load_rotation(cx);
             self.load_hour(cx);
+            self.load_foryou(false, cx);
             self.load_artists(cx);
         }
         let st = self.state.clone();
@@ -1193,6 +1209,7 @@ impl HomePage {
     /// One of Home's own rows.
     fn own(&mut self, own: Own, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (key, title, items, shape, scroll) = match own {
+            Own::ForYou => return self.foryou_row(window, cx),
             Own::Shortcuts => {
                 return div()
                     .pb_12()

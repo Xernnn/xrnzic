@@ -282,7 +282,7 @@ impl HomePage {
         let light = self.layout.light;
         glide_now();
         self.change(cx, |layout, _| {
-            *layout = Layout::default();
+            *layout = limusic_core::foryou::home::start();
             None
         });
         self.after_restore(light, cx);
@@ -448,6 +448,10 @@ impl HomePage {
         };
         if let Some(own) = Own::of(key) {
             let (title, about, mark, covers, round) = match own {
+                Own::ForYou => {
+                    let covers = thumbs(&mut self.mixes.iter());
+                    (t("foryou.title"), "foryou.about", "MusicNote01Icon", covers, false)
+                }
                 Own::Shortcuts => {
                     let model = super::super::shortcuts::model(cx);
                     let covers = thumbs(&mut model.read(cx).items.iter());
@@ -1086,7 +1090,8 @@ pub(super) fn bar(page: &Entity<HomePage>, shown: f32, cx: &mut App) -> Div {
     let Some(edit) = p.edit.as_ref() else { return div() };
     let on = edit.keys.iter().filter(|k| p.layout.shows(k)).count();
     let total = edit.keys.len();
-    let (can_undo, default) = (!edit.undo.is_empty(), p.layout.is_default());
+    let (can_undo, default) =
+        (!edit.undo.is_empty(), p.layout == limusic_core::foryou::home::start());
     let theme = cx.theme();
     let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
     let fill = Hsla { a: 1., ..theme::extra(cx).card };

@@ -29,6 +29,26 @@ pub fn tag_version(tag: &str) -> Option<&str> {
     semver::Version::parse(version).is_ok().then_some(version)
 }
 
+/// xrnzic's own words, in English only: Limusic's catalogs belong to its translators. The first part
+/// of a key is never one of theirs, or their tests would look for it there.
+const TEXTS: &[(&str, &str)] = &[
+    ("foryou.title", "For you"),
+    ("foryou.discover", "Discover"),
+    ("foryou.about", "From your songs"),
+    ("foryou.failed", "Could not make new mixes"),
+    ("foryou.taste", "Taste playlists"),
+    ("foryou.all", "All of mine"),
+    ("foryou.picked", "{count} picked"),
+    ("foryou.link", "Playlist link"),
+    ("foryou.keep", "Save as playlist"),
+    ("foryou.kept", "Saved to your playlists"),
+];
+
+/// Our own text for `key`, or the key itself when nobody has one.
+pub fn text(key: &str) -> String {
+    TEXTS.iter().find(|(k, _)| *k == key).map_or(key, |(_, text)| *text).to_owned()
+}
+
 /// Limusic's text with this app's name in it. What is about Limusic's own (its lyrics site and
 /// account, its Discord app and its name and badge there, its translations, its Ko-fi) keeps the
 /// name those go by.

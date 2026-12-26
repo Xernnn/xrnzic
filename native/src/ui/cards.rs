@@ -134,7 +134,7 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
                     .map(|a| (a.items, a.playlist_id, a.continuation))
             } else {
                 // On Repeat is built here: it has no radio to seed autoplay with.
-                let source = (id != ON_REPEAT_ID).then(|| id.clone());
+                let source = super::foryou::source(&id);
                 limusic_core::pages::playlist(&st, id.clone(), None, None)
                     .await
                     .map(|p| (p.items, source, p.continuation))
@@ -188,7 +188,7 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
                 .await
                 .map(|a| (a.items, a.playlist_id, a.continuation))
         } else {
-            let source = (id != ON_REPEAT_ID).then(|| id.clone());
+            let source = super::foryou::source(&id);
             limusic_core::pages::playlist(&st, id.clone(), None, None)
                 .await
                 .map(|p| (p.items, source, p.continuation))

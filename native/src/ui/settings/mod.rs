@@ -10,6 +10,7 @@ mod contributing;
 pub(super) use contributing::compact as compact_count;
 mod data;
 mod discord;
+mod foryou;
 mod general;
 mod hotkeys;
 mod playback;
@@ -188,6 +189,8 @@ pub(super) struct Settings {
     sources: sources::Sources,
     /// Data and storage: the proxy field, the measured sizes, a clear in progress.
     proxy: Entity<InputState>,
+    /// General: For you's taste list and its playlist link.
+    foryou: foryou::Form,
     usage: Option<data::Usage>,
     clearing: bool,
     /// Data and storage: the automatic backups' interval field and unit, the interval they were
@@ -285,6 +288,7 @@ impl Settings {
             lyrics_look: None,
             sources: Default::default(),
             proxy,
+            foryou: foryou::Form::new(window, cx),
             usage: None,
             clearing: false,
             backup,
@@ -395,6 +399,7 @@ impl Settings {
         [&self.query, &self.lang_query, &self.proxy, &self.rpc_name]
             .iter()
             .any(|s| gpui::Focusable::focus_handle(s.read(cx), cx).is_focused(window))
+            || self.foryou.typing(window, cx)
             || self.look.typing(window, cx)
             || self.scrob.typing(window, cx)
     }
