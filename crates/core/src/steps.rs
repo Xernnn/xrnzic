@@ -20,7 +20,7 @@ impl Steps {
     pub fn done(&self, step: &str, client: &str) {
         let now = Instant::now();
         let last = std::mem::replace(&mut *self.last.lock().unwrap(), now);
-        tracing::debug!(
+        tracing::info!(
             video_id = self.video_id,
             step,
             client,
