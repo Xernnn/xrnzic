@@ -112,6 +112,9 @@ pub async fn playlist(
     if is_local_playlist(&id) {
         return local_playlist_page(state, &id);
     }
+    if crate::foryou::is_mix(&id) {
+        return crate::foryou::page(&id).ok_or_else(|| GONE.into());
+    }
     let client = metadata_client(state)?;
     let sort = sort.map(|s| (s, desc.unwrap_or(false)));
     let mut page = state.it.playlist(client, &id, sort).await.map_err(|e| e.to_string())?;
