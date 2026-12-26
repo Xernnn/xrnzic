@@ -92,6 +92,7 @@ pub fn build(
     js: Arc<dyn cipher::JsEngine>,
     hwnd: Option<usize>,
 ) -> Result<Engine, Fatal> {
+    crate::downloads::open(data_dir);
     let cache_dir = data_dir.join("audio-cache");
     std::fs::create_dir_all(&cache_dir).ok();
 
@@ -340,6 +341,7 @@ impl Engine {
             let rejected = st.it.session_rejected();
             let rotated = st.it.cookie_changed();
             rt::spawn(crate::devicelink::xrnzic::run(st.clone()));
+            rt::spawn(crate::downloads::run(st.clone()));
             rt::spawn(async move {
                 // Ask once, up front, rather than waiting for whatever the UI happens to request
                 // first: the app can start straight to the tray, with nothing on screen to run into

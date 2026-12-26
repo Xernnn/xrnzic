@@ -15,7 +15,8 @@ use crate::i18n::t;
 /// The playlist a queue started from `id` names, which YouTube continues with a radio of its own:
 /// none for the lists this app makes itself.
 pub(super) fn source(id: &str) -> Option<String> {
-    (id != ON_REPEAT_ID && !foryou::is_mix(id)).then(|| id.to_owned())
+    let ours = id == ON_REPEAT_ID || id == limusic_core::downloads::ID || foryou::is_mix(id);
+    (!ours).then(|| id.to_owned())
 }
 
 /// The header's Save: a mix, or signed out a playlist opened from a link, becomes a playlist of

@@ -1738,6 +1738,9 @@ impl AppState {
                 ResolveError::LocalMissing(path.to_owned())
             });
         }
+        if let Some(kept) = crate::downloads::playback_data(video_id) {
+            return Ok(kept);
+        }
         // Callers asking for the same id at once take turns, and every turn after the first finds
         // the first one's URL in the cache just below instead of asking YouTube again.
         let turn = resolve_turn(&self.resolving, video_id);
@@ -2103,6 +2106,7 @@ impl AppState {
             || id == ON_REPEAT_ID
             || is_local_playlist(id)
             || crate::foryou::is_mix(id)
+            || id == crate::downloads::ID
         {
             return Err("This has no radio behind it.".into());
         }
@@ -2805,6 +2809,9 @@ impl AppState {
         if let (Some(vid), Some(c)) = (video_id, client) {
             // Whatever served it, the URL is dead — evict so the retry can't replay it from cache.
             self.db.evict_stream(&vid);
+            if c == crate::downloads::CLIENT {
+                crate::downloads::lost(&vid);
+            }
             if c == MAIN_CLIENT {
                 tracing::warn!(video_id = %vid, "WEB_REMIX stream failed on GET — marking + evicting");
                 self.orchestrator.mark_web_remix_failed(&vid).await;
@@ -4970,6 +4977,7 @@ impl AppState {
         crate::steps::heard(pos);
         self.record_position(pos);
         self.hear(pos);
+        crate::skipping::tick(self, pos).await;
         let playing = self.is_playing.load(Ordering::Relaxed);
         let due = self.watch.lock().unwrap().tick(
             pos,
@@ -5554,7 +5562,9 @@ impl AppState {
         // Login launches can run before Wi-Fi or DNS is ready (#483); a local file needs no
         // network. The other checks come after the wait: in that minute the user can start
         // something, join a room as a guest or turn this off.
-        if !crate::local::is_local_song(&item.video_id) && !crate::http::wait_for_network().await {
+        let here =
+            crate::local::is_local_song(&item.video_id) || crate::downloads::has(&item.video_id);
+        if !here && !crate::http::wait_for_network().await {
             return;
         }
         // A linked phone already playing keeps the music; routed, this index would land on its queue.
@@ -6136,6 +6146,21 @@ impl AppState {
         if lt_host {
             self.lt.broadcast_playback(p).await;
         }
+    }
+
+    /// What mpv plays right now, for [`crate::skipping`]. Nothing while the next song loads, a
+    /// lyrics page holds the player, or the queue is busy: the next tick is a moment away.
+    pub(crate) fn playing_now(&self) -> Option<crate::skipping::Playing> {
+        if self.current_loading() || self.crossfade_hold.load(Ordering::Relaxed) {
+            return None;
+        }
+        let q = self.queue.try_lock().ok()?;
+        let id = q.items.get(q.current)?.video_id.clone();
+        Some(crate::skipping::Playing {
+            id,
+            length: q.duration,
+            fading: self.player.is_crossfading(),
+        })
     }
 
     /// User seek from the UI. Broadcast for the host; a guest's goes to the host when the room

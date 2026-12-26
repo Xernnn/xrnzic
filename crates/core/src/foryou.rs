@@ -284,7 +284,10 @@ fn track(s: &SongItem) -> mix::Track {
 }
 
 /// Every song of a playlist, its name first.
-async fn read(state: &Arc<AppState>, id: &str) -> Result<(String, Vec<SongItem>), String> {
+pub(crate) async fn read(
+    state: &Arc<AppState>,
+    id: &str,
+) -> Result<(String, Vec<SongItem>), String> {
     let page = crate::pages::playlist(state, id.to_owned(), None, None).await?;
     let (title, mut songs) = (page.title.unwrap_or_default(), page.items);
     let mut next = page.continuation;

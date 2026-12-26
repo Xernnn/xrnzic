@@ -50,6 +50,22 @@ const TEXTS: &[(&str, &str)] = &[
     ("foryou.link", "Playlist link"),
     ("foryou.keep", "Save as playlist"),
     ("foryou.kept", "Saved to your playlists"),
+    ("skip.title", "Skip non-music parts"),
+    ("skip.done", "Skipped {time}"),
+    ("downloads.title", "Downloads"),
+    ("downloads.keep", "Download"),
+    ("downloads.kept", "Downloaded"),
+    ("downloads.remove", "Remove download"),
+    ("downloads.remove_all", "Remove all"),
+    ("downloads.sure", "Remove?"),
+    ("recognise.title", "What song is this?"),
+    ("recognise.mic", "Microphone"),
+    ("recognise.computer", "This computer"),
+    ("recognise.stop", "Listening…"),
+    ("recognise.unknown", "Not recognised"),
+    ("recognise.silent", "No sound"),
+    ("recognise.no_recorder", "Can't record on this computer"),
+    ("recognise.unreachable", "Can't reach the service"),
 ];
 
 /// Our own text for `key`, or the key itself when nobody has one.

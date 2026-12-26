@@ -131,6 +131,7 @@ pub fn track_menu(
             }),
         ));
     }
+    menu = super::downloads::menu_entry(menu, song);
     let card = super::home::song_card(song.clone());
     menu = super::shortcuts::menu_entry(menu, &card, cx);
     // A selection's menu files only this row: left out there rather than half-done.
@@ -712,7 +713,8 @@ pub(super) fn row_face_with(
                 .when(!saved.is_empty(), |d| d.child(saved_mark(id, saved, live, primary)))
                 .when(liked, |d| {
                     d.child(icon("ThumbsUpIconFill").size(px(14.)).flex_none().text_color(primary))
-                }),
+                })
+                .children(super::downloads::mark(song, muted)),
         )
         .child(
             div()

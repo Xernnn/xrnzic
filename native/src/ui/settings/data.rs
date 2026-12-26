@@ -131,6 +131,8 @@ fn tally(dir: &Path) -> Usage {
             "audio-cache" => &mut u.audio,
             "karaoke-cache" => &mut u.karaoke,
             "models" | "runtime" => &mut u.models,
+            // The Downloads row says it.
+            "downloads" => continue,
             // Also a quarantined `limusic.corrupt-<stamp>.sqlite`.
             n if n.starts_with("limusic.") && n.contains("sqlite") => &mut u.library,
             n if n.starts_with("limusic") => &mut u.other,
@@ -234,6 +236,7 @@ impl Settings {
             }
             rows.push(row);
         }
+        rows.push(super::keeping::downloaded(self, cx));
         vec![
             Section::new(
                 "settings.sections.network",

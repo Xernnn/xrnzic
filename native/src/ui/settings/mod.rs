@@ -14,6 +14,7 @@ mod foryou;
 mod general;
 mod hiding;
 mod hotkeys;
+mod keeping;
 mod playback;
 pub(super) mod rows;
 mod scrobbling;
