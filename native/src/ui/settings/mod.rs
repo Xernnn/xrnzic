@@ -12,6 +12,7 @@ mod data;
 mod discord;
 mod foryou;
 mod general;
+mod hiding;
 mod hotkeys;
 mod playback;
 pub(super) mod rows;
