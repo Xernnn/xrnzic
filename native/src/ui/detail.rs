@@ -718,7 +718,7 @@ impl DetailPage {
             ),
             Some(Data::Playlist(p)) => {
                 let Page::Playlist(id) = &self.page else { unreachable!() };
-                let source = (id != ON_REPEAT_ID).then(|| id.clone());
+                let source = super::foryou::source(id);
                 (
                     p.items.clone(),
                     source,
@@ -741,7 +741,7 @@ impl DetailPage {
             Some(Data::Album(a)) => a.playlist_id.clone(),
             Some(Data::Playlist(_)) => {
                 let Page::Playlist(id) = &self.page else { return None };
-                (id != ON_REPEAT_ID).then(|| id.clone())
+                super::foryou::source(id)
             }
             _ => None,
         }
@@ -2010,9 +2010,10 @@ impl DetailPage {
                     .border_color(cx.theme().border)
                     .size(px(40.)),
             )
+            .children(super::foryou::keep_button(id, p, cx))
             .child(more_button("playlist-more", muted, cx, {
                 let page_item = item.clone();
-                let savable = !local && id != ON_REPEAT_ID;
+                let savable = !local && super::foryou::source(id).is_some();
                 let (follows, spot_id) = (self.spotify, id.clone());
                 let on_page: cards::OnPage = {
                     let page = page.clone();

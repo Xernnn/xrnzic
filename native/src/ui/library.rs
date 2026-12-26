@@ -35,7 +35,7 @@ use super::widgets::{
 };
 use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
-use crate::model::{hidden, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
+use crate::model::{hidden, switched_off, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
 use crate::theme;
 
 /// YouTube's own Library ▸ Songs (despite the name) and Uploads ▸ Songs. Both browse like a
@@ -686,7 +686,11 @@ impl LibraryPage {
         match slot {
             Slot::Playlists => {
                 let place = if self.splits(cx) { self.place } else { Where::All };
-                lib.playlists.iter().filter(|p| place.holds(p) && !hidden(&p.id)).cloned().collect()
+                lib.playlists
+                    .iter()
+                    .filter(|p| place.holds(p) && !switched_off(&p.id))
+                    .cloned()
+                    .collect()
             }
             Slot::Albums => lib.albums.clone(),
             Slot::Artists => lib.artists.clone(),
@@ -1083,8 +1087,9 @@ impl LibraryPage {
                 });
                 // Then the most played saved albums, then the newest saved, past what Recently
                 // played shows (as Home's Top picks pass over Jump back in).
-                let fresh =
-                    |i: &&BrowseItem| !lead(i) && !self.recents.iter().any(|r| r.id == i.id);
+                let fresh = |i: &&BrowseItem| {
+                    !lead(i) && shown(i) && !self.recents.iter().any(|r| r.id == i.id)
+                };
                 let mut played: Vec<(i64, &BrowseItem)> = lib
                     .albums
                     .iter()

@@ -28,7 +28,9 @@ mod effects;
 mod episode;
 mod equalizer;
 mod folders;
+mod foryou;
 mod grid;
+mod hiding;
 mod history;
 mod home;
 mod hotkeys;
@@ -152,6 +154,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::load(&state.db));
     crate::model::load_hidden(&state.db);
+    crate::hiding::load(&state.db);
     let hover = cx.new(|_| hover::HoverLayer::new());
     cx.set_global(Ui {
         state: state.clone(),

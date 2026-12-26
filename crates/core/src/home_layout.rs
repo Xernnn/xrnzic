@@ -37,7 +37,7 @@ impl Layout {
     }
 
     pub fn shows(&self, key: &str) -> bool {
-        !self.hidden.iter().any(|k| k == key)
+        crate::foryou::home::shows(&self.hidden, key)
     }
 
     /// Where `key` is ranked, if it is.
@@ -52,15 +52,14 @@ impl Layout {
     }
 
     pub fn set_shown(&mut self, key: &str, on: bool) {
-        self.hidden.retain(|k| k != key);
-        if !on {
-            self.hidden.push(key.to_owned());
-        }
+        crate::foryou::home::set_shown(&mut self.hidden, key, on);
     }
 }
 
 pub fn load(db: &Db) -> Layout {
-    db.get_setting(KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    db.get_setting(KEY)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(crate::foryou::home::start)
 }
 
 pub fn save(db: &Db, layout: &Layout) {

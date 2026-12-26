@@ -110,8 +110,9 @@ impl Settings {
                 "settings.sections.activity",
                 vec![Row::new("player.history")
                     .hint("settings.playback.play_history_hint")
-                    .control(self.flag("enable_history", true, cx, |_, _, _| {}))],
+                    .control(self.flag("enable_history", false, cx, |_, _, _| {}))],
             ),
+            self.foryou(cx),
             Section::new("settings.sections.system", system),
         ]
     }

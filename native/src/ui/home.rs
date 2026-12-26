@@ -36,6 +36,7 @@ use crate::model::{hidden, Playback, Queue};
 use crate::theme;
 
 mod edit;
+mod foryou;
 
 enum Status {
     Loading,
@@ -78,6 +79,13 @@ pub struct HomePage {
     /// Around this hour: the songs this device plays at this time of day.
     hour: Vec<BrowseItem>,
     hour_scroll: ScrollHandle,
+    /// For you (`foryou`): the mixes, whose they are, and whether new ones are being made.
+    mixes: Vec<BrowseItem>,
+    mixes_scroll: ScrollHandle,
+    mixes_of: String,
+    mixing: bool,
+    /// `hiding::changes` when the shelves were last read under it.
+    hiding: u64,
     /// Your artists: the artists this device played most this week, or this month when the week
     /// has too few, as the lineup's posters; and whether it is the month (D68).
     lineup: Vec<cards::Poster>,
@@ -125,6 +133,7 @@ pub struct HomePage {
 /// switch off in Edit Home, as they can YouTube's shelves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Own {
+    ForYou,
     Shortcuts,
     Picks,
     Jump,
@@ -136,7 +145,8 @@ enum Own {
 
 impl Own {
     /// As Home comes: Shortcuts under the chips, Top picks, then the rows from this device's plays.
-    const ALL: [Own; 7] = [
+    const ALL: [Own; 8] = [
+        Own::ForYou,
         Own::Shortcuts,
         Own::Picks,
         Own::Jump,
@@ -149,6 +159,7 @@ impl Own {
     /// The key Edit Home keeps it under. A YouTube title never starts with `@`.
     fn key(self) -> &'static str {
         match self {
+            Own::ForYou => limusic_core::foryou::home::KEY,
             Own::Shortcuts => "@shortcuts",
             Own::Picks => "@picks",
             Own::Jump => "@recent",
@@ -268,6 +279,10 @@ impl HomePage {
         cx.observe(&cx.global::<nav::Ui>().library.clone(), |this, _, cx| {
             this.load_recents();
             this.splice_own(Own::Shortcuts);
+            this.rehide(cx);
+            if limusic_core::foryou::stale() {
+                this.load_foryou(false, cx);
+            }
             cx.notify();
         })
         .detach();
@@ -281,7 +296,7 @@ impl HomePage {
         })
         .detach();
         let from = source(queue.read(cx));
-        let layout = home_layout::load(&state.db);
+        let layout = limusic_core::foryou::home::placed(home_layout::load(&state.db));
         let kept = kept_shelves(&feed_key(&state));
         let mut page = HomePage {
             state,
@@ -305,6 +320,11 @@ impl HomePage {
             rotation_scroll: ScrollHandle::new(),
             hour: Vec::new(),
             hour_scroll: ScrollHandle::new(),
+            mixes: Vec::new(),
+            mixes_scroll: ScrollHandle::new(),
+            mixes_of: String::new(),
+            mixing: false,
+            hiding: crate::hiding::changes(),
             lineup: Vec::new(),
             lineup_month: false,
             stories: Vec::new(),
@@ -442,6 +462,7 @@ impl HomePage {
     /// Whether `own` has anything to show.
     fn shows_own(&self, own: Own) -> bool {
         match own {
+            Own::ForYou => !self.mixes.is_empty(),
             Own::Shortcuts => true,
             Own::Picks => !self.picks.is_empty(),
             Own::Jump => !self.recents.is_empty(),
@@ -471,6 +492,7 @@ impl HomePage {
         if self.selected.is_none() {
             self.load_rotation(cx);
             self.load_hour(cx);
+            self.load_foryou(false, cx);
             self.load_artists(cx);
         }
     }
@@ -527,6 +549,7 @@ impl HomePage {
             });
             self.load_rotation(cx);
             self.load_hour(cx);
+            self.load_foryou(false, cx);
             self.load_artists(cx);
         }
         let st = self.state.clone();
@@ -596,10 +619,7 @@ impl HomePage {
         let old = self.rows.len();
         let mut sections = home.sections;
         dedupe(&mut sections);
-        for s in &mut sections {
-            s.items.retain(|i| !hidden(&i.id));
-        }
-        sections.retain(|s| !s.items.is_empty());
+        foryou::drop_hidden(&mut sections);
         // A mood's feed has no Top picks row (`layout_rows`): its shelves keep every card.
         (self.picks, self.labels) = match self.selected {
             None => take_picks(&mut sections, &self.recents),
@@ -827,6 +847,7 @@ impl HomePage {
                             if more.sections.is_empty() { None } else { more.continuation };
                         let mut sections = more.sections;
                         sections.retain(|s| s.items.len() >= FEWEST);
+                        foryou::drop_hidden(&mut sections);
                         // The saved shelves can run past where the fresh feed's next page starts.
                         this.sections.extend(sections);
                         dedupe(&mut this.sections);
@@ -1193,6 +1214,7 @@ impl HomePage {
     /// One of Home's own rows.
     fn own(&mut self, own: Own, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (key, title, items, shape, scroll) = match own {
+            Own::ForYou => return self.foryou_row(window, cx),
             Own::Shortcuts => {
                 return div()
                     .pb_12()
@@ -1539,6 +1561,8 @@ fn kept_shelves(who: &str) -> Vec<(String, Section)> {
     let now = chrono::Local::now().timestamp();
     list.retain(|k| now - k.1 < KEPT_DAYS * 86_400);
     list.sort_by_key(|k| k.2);
+    list.iter_mut().for_each(|k| k.3.items.retain(|i| !hidden(&i.id)));
+    list.retain(|k| !k.3.items.is_empty());
     list.into_iter().map(|(key, _, _, section)| (key, section)).collect()
 }
 

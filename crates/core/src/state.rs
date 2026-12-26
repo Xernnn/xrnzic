@@ -2102,6 +2102,7 @@ impl AppState {
             || id.starts_with(crate::local::ARTIST_PREFIX)
             || id == ON_REPEAT_ID
             || is_local_playlist(id)
+            || crate::foryou::is_mix(id)
         {
             return Err("This has no radio behind it.".into());
         }
@@ -4752,6 +4753,9 @@ impl AppState {
     async fn next_in_queue_local(self: &std::sync::Arc<Self>) {
         let i = {
             let q = self.queue.lock().await;
+            if let Some(song) = q.items.get(q.current) {
+                crate::foryou::skipped(&self.db, &song.video_id, self.listen.lock().unwrap().heard);
+            }
             // Manual next escapes a repeat-one loop (the next track then loops too), so treat One
             // as All here: with any repeat engaged the queue wraps instead of dead-ending.
             let repeat = if q.repeat == RepeatMode::One { RepeatMode::All } else { q.repeat };
@@ -5124,9 +5128,9 @@ impl AppState {
         }
     }
 
-    /// Watch-history ping enabled? Default on; only an explicit `"false"` disables it.
+    /// Watch-history ping enabled? Default off in xrnzic (`foryou::sends_history`).
     fn history_enabled(&self) -> bool {
-        self.db.get_setting("enable_history").map(|v| v != "false").unwrap_or(true)
+        crate::foryou::sends_history(&self.db)
     }
 
     /// Shuffle sticky across queues? Default off: turning shuffle on applies to the queue that's

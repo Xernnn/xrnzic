@@ -36,6 +36,10 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
 - One-line changes where Limusic names itself: `native/src/{main,update,i18n,autostart,hotkeys}.rs`,
   `native/src/ui/`, `crates/{core,login,player}`, `native/packaging/linux/`.
 - No way back to the classic app, and the icons in `assets/icons`.
+- For you: `crates/core/src/foryou.rs` and `foryou/` make the mixes, `native/src/ui/foryou.rs`,
+  `native/src/ui/home/foryou.rs` and `native/src/ui/settings/foryou.rs` show them, and Home comes without
+  YouTube's charts until Edit Home shows them. Rules in `docs/xrnzic/for-you.md`.
+- Hiding playlists: `native/src/hiding.rs` and `native/src/ui/hiding.rs`.
 - `scripts/xrnzic/`, `docs/xrnzic/` and the two `xrnzic` workflows.
 
 Limusic's own workflows are still in `.github/workflows`, switched off in the repo's settings.

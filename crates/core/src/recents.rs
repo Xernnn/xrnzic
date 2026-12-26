@@ -30,7 +30,8 @@ fn parsed(stored: Option<&str>) -> Vec<BrowseItem> {
 /// Notes that a play started from `item`, an album or a playlist. Reads and writes the list under
 /// its one lock: a note that read before a delete could otherwise write the deleted card back.
 pub fn note(db: &Db, item: &BrowseItem) {
-    if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() {
+    let mix = crate::foryou::is_mix(&item.id);
+    if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() || mix {
         return;
     }
     let kept =

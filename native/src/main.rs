@@ -10,6 +10,7 @@ mod autostart;
 #[cfg(test)]
 mod bidi_tests;
 mod front;
+mod hiding;
 mod hotkeys;
 mod i18n;
 mod model;

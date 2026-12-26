@@ -387,6 +387,7 @@ pub fn load_hidden(db: &limusic_core::db::Db) {
 pub fn set_hidden(key: &str, on: bool) {
     let flag = if key == HIDE_LIKED_KEY { &HIDE_LIKED } else { &HIDE_REPEAT };
     flag.store(on, Relaxed);
+    crate::hiding::changed();
 }
 
 /// Both switches, for a view that keeps a list read under them.
@@ -394,10 +395,17 @@ pub fn hiding() -> (bool, bool) {
     (HIDE_LIKED.load(Relaxed), HIDE_REPEAT.load(Relaxed))
 }
 
-/// A card the switches keep out of sight. Liked Music by its bare id: a feed card may say `LM`.
+/// A card kept off Home, the sidebar and Library's front page, by a switch or by itself.
 pub fn hidden(id: &str) -> bool {
+    switched_off(id) || crate::hiding::is_one(id)
+}
+
+/// A card the switches keep out of sight, on Library's Playlists page and in its search too. Liked
+/// Music by its bare id: a feed card may say `LM`.
+pub fn switched_off(id: &str) -> bool {
     let (liked, repeat) = hiding();
-    (liked && id.strip_prefix("VL").unwrap_or(id) == "LM") || (repeat && id == ON_REPEAT_ID)
+    (liked && id.strip_prefix("VL").unwrap_or(id) == "LM")
+        || (repeat && crate::hiding::automatic(id))
 }
 
 /// The account's library, shared by the sidebar's playlists and the Library page
