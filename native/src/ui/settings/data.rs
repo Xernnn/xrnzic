@@ -146,7 +146,7 @@ fn tally(dir: &Path) -> Usage {
 
 /// The profile's folders: the data dir, then the cache and local data dirs where they differ.
 fn measure() -> Usage {
-    const ID: &str = "com.limusic.desktop";
+    const ID: &str = crate::xrnzic::ID;
     let data = dirs::data_dir().map(|d| d.join(ID));
     let mut u = data.as_deref().map(tally).unwrap_or_default();
     let mut seen: Vec<PathBuf> = data.into_iter().collect();

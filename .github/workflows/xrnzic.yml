@@ -1,0 +1,75 @@
+name: xrnzic
+
+# xrnzic's Linux build: the only workflow of this repo that runs (Limusic's own are switched off in
+# the repo's settings, not deleted, so that merges never conflict on them). It signs and publishes
+# nothing: scripts/xrnzic/release.mjs takes the AppImage from here, signs it and makes the release.
+on:
+  push:
+    branches: [xrnzic]
+  pull_request:
+    branches: [xrnzic]
+  workflow_dispatch:
+
+concurrency:
+  group: xrnzic-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo fmt --check
+        working-directory: native
+
+  engine-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build deps
+        run: ./scripts/xrnzic/ci-deps.sh
+      - run: cargo test -p limusic-core -p innertube -p player
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            native -> ../target
+      - name: Build deps
+        run: ./scripts/xrnzic/ci-deps.sh
+      - name: Player-cipher registry
+        run: ./scripts/bake-cipher.sh
+      - name: Tests
+        working-directory: native
+        run: cargo test --release
+      - name: Sign-in helper
+        run: cargo build --release -p limusic-login
+      - name: App
+        working-directory: native
+        run: cargo build --release
+      - name: AppImage
+        run: |
+          native/packaging/linux/appimage.sh target/release xrnzic-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./xrnzic-x86_64.AppImage --self-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xrnzic-linux
+          path: xrnzic-x86_64.AppImage
+          retention-days: 30

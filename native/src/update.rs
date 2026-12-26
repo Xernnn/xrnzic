@@ -18,9 +18,9 @@ use base64::Engine as _;
 
 /// The channel's manifest: the `native` prerelease, moved to each release as it is published. Not
 /// the Latest release's own `latest.json`: that one is the classic app's (D142).
-const MANIFEST: &str = "https://github.com/SimoHypers/limusic/releases/download/native/latest.json";
+const MANIFEST: &str = crate::xrnzic::MANIFEST;
 /// The Tauri app's updater key: every Limusic build is signed with it.
-const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk0MENDMzA1NUFGMDI0NTQKUldSVUpQQmFCY01NbENPbW9XOTRvVU9YQ2lCQytOU2RyeDhHNFhkWHlNc1dITkFmbkd1ZTBlM1gK";
+const PUBKEY: &str = crate::xrnzic::PUBKEY;
 /// Beside the AppImage or the `.app`, what the update is written or unpacked into before the swap.
 #[cfg_attr(windows, allow(dead_code))]
 const NEW: &str = ".limusic-new";
@@ -69,14 +69,15 @@ impl Update {
     }
 }
 
-/// A beta's tag is `native-v<version>`, a stable release's `v<version>` (native-release.yml).
 pub fn release_page(version: &str) -> String {
-    let kind = if version.contains('-') { "native-v" } else { "v" };
-    format!("https://github.com/SimoHypers/limusic/releases/tag/{kind}{version}")
+    crate::xrnzic::release_page(version)
 }
 
 /// The version a release's tag names, when it is one of this app's: the classic app's end at 1.x.
 fn tag_version(tag: &str) -> Option<&str> {
+    if let Some(ours) = crate::xrnzic::tag_version(tag) {
+        return Some(ours);
+    }
     let version = tag.strip_prefix("native-v").or_else(|| tag.strip_prefix('v'))?;
     (semver::Version::parse(version).ok()?.major >= 2).then_some(version)
 }
@@ -148,7 +149,7 @@ pub async fn release_notes(need: Option<String>) -> Result<Vec<Notes>, String> {
     // shortcut: one page, GitHub's largest (100), shared with the Tauri app's releases and RCs; the
     // oldest previews drop off it in time. Page through if older notes are ever missed.
     let body = limusic_core::http::client()
-        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=100")
+        .get("https://api.github.com/repos/Xernnn/xrnzic/releases?per_page=100")
         .header("User-Agent", user_agent())
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(20))
@@ -185,14 +186,14 @@ fn native_notes(list: &serde_json::Value) -> Vec<Notes> {
 }
 
 fn user_agent() -> String {
-    format!("Limusic/{} (https://github.com/SimoHypers/limusic)", env!("CARGO_PKG_VERSION"))
+    format!("xrnzic/{} ({})", crate::xrnzic::VERSION, crate::xrnzic::REPO)
 }
 
 /// Asks the channel. `LIMUSIC_UPDATE_MANIFEST` points it elsewhere for a test; the signature is
 /// still checked against the real key.
 pub async fn check() -> Result<Option<Update>, String> {
     let url = std::env::var("LIMUSIC_UPDATE_MANIFEST").unwrap_or_else(|_| MANIFEST.into());
-    pick(&fetch(&url).await?, env!("CARGO_PKG_VERSION"), &platform())
+    pick(&fetch(&url).await?, crate::xrnzic::VERSION, &platform())
 }
 
 /// The classic app's newest release for this system, older than this build by design: Back to the
@@ -729,6 +730,14 @@ mod tests {
         assert!(verify(PAYLOAD, "not base64", TEST_KEY).is_err());
         // The real key parses.
         assert!(base64::engine::general_purpose::STANDARD.decode(PUBKEY).is_ok());
+    }
+
+    #[test]
+    fn a_release_signed_by_our_script_is_accepted() {
+        // `scripts/xrnzic/sign.mjs sign` over these bytes, with the key releases are signed with.
+        const SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHhybnppYwpSVVRIcEVnSk1wQVVSUEs3YmthUlVXbWNmWEY3Y3F0dEpmZmd3dHpNWnZUc01WaEt6VUVONnFoUTVleE10M2hCOXB1c29IRzgwc3I0NnVVYVdGL3ZwTFRicnh3Ui9KY3c5UVU9CnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjE3OTgyNjU0NTMJZmlsZTpwYXlsb2FkCm1KRFE2ZDU0eVFiMlFCWVNEVnBXVSs1WjdrWHh0NzF1cm4yQTczNGhUSVgwZDFVeWM3SFhaejNJSm9yY3Rqd1VUbnJETVY2QVR3cWE1UU5rY2t1L0F3PT0K";
+        assert_eq!(verify(b"xrnzic update test", SIG, PUBKEY), Ok(()));
+        assert!(verify(b"xrnzic update tesT", SIG, PUBKEY).is_err(), "changed bytes");
     }
 
     #[test]

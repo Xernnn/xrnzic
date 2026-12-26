@@ -338,7 +338,7 @@ fn profile_dir() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return None;
     }
-    let dir = dirs::data_local_dir()?.join("com.limusic.desktop");
+    let dir = dirs::data_local_dir()?.join("com.xern.xrnzic");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

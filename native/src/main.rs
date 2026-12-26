@@ -25,6 +25,7 @@ mod theme;
 mod tray;
 mod ui;
 mod update;
+mod xrnzic;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,10 +36,10 @@ use front::Msg;
 
 /// The version, plus the commit CI built it from, so a tester's report or log names its build.
 pub fn version() -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = format!("{} · Limusic {}", xrnzic::VERSION, env!("CARGO_PKG_VERSION"));
     match option_env!("GITHUB_SHA") {
         Some(sha) => format!("{version}+{}", &sha[..sha.len().min(8)]),
-        None => version.into(),
+        None => version,
     }
 }
 
@@ -53,15 +54,15 @@ pub fn uptime() -> Option<std::time::Duration> {
 /// What users read as this app's name: window title, About, tray, notifications (D121). The ids
 /// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
 /// in place.
-pub const APP_NAME: &str = "Limusic";
+pub const APP_NAME: &str = "xrnzic";
 
 /// The windows' app id, and the name of the package's `.desktop` file and icon, which is how a Linux
 /// desktop finds both from a window.
-pub const APP_ID: &str = "limusic-native";
+pub const APP_ID: &str = "xrnzic";
 
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(xrnzic::ID)
 }
 
 // The app menu's only item: quit. macOS-only, like the windowless state it covers (below).
@@ -147,7 +148,7 @@ fn main() {
     // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
     // what the build baked in. Unread, Last.fm says it isn't set up, whatever the build carries.
     limusic_core::lastfm::init_keys(
-        &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
+        &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join(xrnzic::ID)),
     );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
     // The Tauri app's look, once, before anything reads a setting or a font.
@@ -278,7 +279,7 @@ mod single_instance {
 
     use crate::front::Msg;
 
-    const NAME: &str = "com.limusic.desktop.SingleInstance";
+    const NAME: &str = "com.xern.xrnzic.SingleInstance";
     const PATH: &str = "/com/limusic/desktop/SingleInstance";
 
     struct Handoff(UnboundedSender<Msg>);

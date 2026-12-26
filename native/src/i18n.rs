@@ -129,8 +129,7 @@ pub fn t(key: &str) -> String {
         .as_ref()
         .and_then(|a| lookup(a, key))
         .or_else(|| lookup(&c.en, key))
-        .unwrap_or(key)
-        .to_owned()
+        .map_or_else(|| key.to_owned(), |text| crate::xrnzic::rename(key, text))
 }
 
 /// The English string for `key`, whatever the window speaks: Settings search matches both, so an

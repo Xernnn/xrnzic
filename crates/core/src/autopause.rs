@@ -66,7 +66,7 @@ fn poll_once(
 /// Limusic's own media session (souvlaki) is in the same list and must never pause us.
 #[cfg(any(windows, target_os = "linux"))]
 fn is_own(id: &str) -> bool {
-    id.to_ascii_lowercase().contains("limusic")
+    id.to_ascii_lowercase().contains("xrnzic")
 }
 
 #[cfg(windows)]

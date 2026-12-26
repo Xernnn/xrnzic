@@ -121,7 +121,7 @@ impl Changelog {
         let date = chrono::NaiveDate::parse_from_str(&n.date, "%Y-%m-%d")
             .map(|d| dates.medium(d))
             .unwrap_or_default();
-        let installed = n.version == env!("CARGO_PKG_VERSION");
+        let installed = n.version == crate::xrnzic::VERSION;
         let (version, view) = (n.version.clone(), cx.entity().downgrade());
         let title = tf("changelog.version", &[("version", &n.version)]);
         let head = motion::hovered(("changelog-head", ix), move |h, _, cx| {

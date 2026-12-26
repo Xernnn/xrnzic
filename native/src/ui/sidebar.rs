@@ -1211,7 +1211,7 @@ impl Sidebar {
                     .font_family(crate::theme::heading())
                     .text_lg()
                     .font_weight(FontWeight::BOLD)
-                    .child("Limusic"),
+                    .child(""),
             )
             .children(on("customize").then(|| {
                 Self::tool(

@@ -18,7 +18,7 @@ use zbus::zvariant::DynamicType;
 use zbus::Message;
 
 /// The installed `limusic.desktop`, which is how the desktop finds a name and icon to show.
-const APP_ID: &str = "limusic";
+const APP_ID: &str = "xrnzic";
 const REASON: &str = "Playing music";
 
 /// On both, the interface is named like the bus name.

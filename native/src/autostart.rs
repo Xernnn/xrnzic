@@ -15,7 +15,7 @@ use auto_launch::AutoLaunch;
 pub const ARG: &str = "--autostart";
 
 /// The entry's name, the Tauri app's (`productName`): one entry for the two apps.
-const NAME: &str = "limusic";
+const NAME: &str = "xrnzic";
 
 static AT_LOGIN: AtomicBool = AtomicBool::new(false);
 
@@ -103,6 +103,6 @@ pub fn sync(db: &limusic_core::db::Db) {
 fn hidden() -> bool {
     cfg!(target_os = "linux")
         && dirs::home_dir()
-            .and_then(|h| std::fs::read_to_string(h.join(".config/autostart/limusic.desktop")).ok())
+            .and_then(|h| std::fs::read_to_string(h.join(".config/autostart/xrnzic.desktop")).ok())
             .is_some_and(|f| f.lines().any(|l| l.trim() == "Hidden=true"))
 }

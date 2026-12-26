@@ -105,7 +105,7 @@ fn run(app: App, hwnd: Option<usize>, rx: std::sync::mpsc::Receiver<MediaUpdate>
         None
     };
 
-    let config = PlatformConfig { dbus_name: "limusic", display_name: "Limusic", hwnd };
+    let config = PlatformConfig { dbus_name: "xrnzic", display_name: "xrnzic", hwnd };
     let mut controls = match MediaControls::new(config) {
         Ok(c) => c,
         Err(e) => {

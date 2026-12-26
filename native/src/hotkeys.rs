@@ -18,7 +18,7 @@ use crate::front::Msg;
 /// Who the app is to the desktop's shortcuts portal: the profile's identifier, which Hyprland
 /// shows as the prefix of each shortcut (`com.limusic.desktop:play_pause`) and KDE and GNOME file
 /// the keys under.
-pub const APP_ID: &str = "com.limusic.desktop";
+pub const APP_ID: &str = crate::xrnzic::ID;
 
 /// How keys reach the app on this desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

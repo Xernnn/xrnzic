@@ -78,7 +78,7 @@ fn button_label(kind: &str) -> &'static str {
         "listen" => "Listen on YouTube Music",
         "album" => "View album",
         "artist" => "View artist",
-        _ => "Get Limusic",
+        _ => "Get xrnzic",
     }
 }
 

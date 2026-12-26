@@ -61,7 +61,7 @@ const APP_ID: &str = "1525891596804161727";
 const SONG_URL: &str = "https://music.youtube.com/watch?v=";
 const ARTIST_URL: &str = "https://music.youtube.com/channel/";
 const ALBUM_URL: &str = "https://music.youtube.com/browse/";
-const REPO_URL: &str = "https://github.com/SimoHypers/limusic";
+const REPO_URL: &str = "https://github.com/Xernnn/xrnzic";
 /// The small "provider badge" Discord draws in the corner of the artwork, the way Spotify's and
 /// Apple Music's cards do (issue #226). Served straight from the repo so there is no asset to
 /// register in the Discord developer portal and nothing to keep in sync at release time; every
@@ -871,7 +871,7 @@ fn button_for(kind: &str, t: &Track) -> Option<activity::Button<'static>> {
         "listen" => ("Listen on YouTube Music", link_for("title", t)?),
         "album" => ("View album", link_for("album", t)?),
         "artist" => ("View artist", link_for("artist", t)?),
-        "app" => ("Get Limusic", REPO_URL.to_owned()),
+        "app" => ("Get xrnzic", REPO_URL.to_owned()),
         _ => return None,
     };
     (url.len() <= MAX_BUTTON_URL).then(|| activity::Button::new(label, url))

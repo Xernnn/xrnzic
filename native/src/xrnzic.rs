@@ -1,0 +1,86 @@
+//! What makes this build xrnzic and not Limusic. xrnzic follows Limusic's releases, so its own
+//! names, version and update channel live here, and the files Limusic also edits only call in.
+//! `.github/README.md` lists where.
+
+/// xrnzic's own version, apart from Limusic's in Cargo.toml: a merge never conflicts on it, and an
+/// update is offered when this one grows, whichever side the change came from.
+pub const VERSION: &str = "0.1.0";
+
+pub const REPO: &str = "https://github.com/Xernnn/xrnzic";
+
+/// The profile's folder, and who the app is to the desktop: its own, so it never opens the profile
+/// of a Limusic installed beside it.
+pub const ID: &str = "com.xern.xrnzic";
+
+/// The newest release's manifest. Only xrnzic's releases are in this repo.
+pub const MANIFEST: &str = "https://github.com/Xernnn/xrnzic/releases/latest/download/latest.json";
+
+/// The key xrnzic's updates are signed with (minisign, base64 as the Tauri tools write it).
+pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IHhybnppYwpSV1RIcEVnSk1wQVVSRExRYjY0S1NweWNtMm1KRzdiSjZFaVJyYTd5U3Vra0pLdkQ4dHJGdkt1RAo=";
+
+/// A release's page. Its tag is `xrnzic-v<version>`: Limusic's own tags are in this repo too.
+pub fn release_page(version: &str) -> String {
+    format!("{REPO}/releases/tag/xrnzic-v{version}")
+}
+
+/// The version a release's tag names, when the release is xrnzic's.
+pub fn tag_version(tag: &str) -> Option<&str> {
+    let version = tag.strip_prefix("xrnzic-v")?;
+    semver::Version::parse(version).is_ok().then_some(version)
+}
+
+/// Limusic's text with this app's name in it. What is about Limusic's own (its lyrics site and
+/// account, its Discord app and its name and badge there, its translations, its Ko-fi) keeps the
+/// name those go by.
+pub fn rename(key: &str, text: &str) -> String {
+    const THEIRS: [&str; 10] = [
+        "lyrics.",
+        "lyrics_editor.",
+        "limusic.",
+        "review.",
+        "team.",
+        "settings.discord.app_name",
+        "settings.discord.badge",
+        "settings.about.kofi",
+        "settings.general.language_contribute",
+        "backup.file_made",
+    ];
+    let theirs = THEIRS.iter().any(|p| key.starts_with(p))
+        || ["Limusic Lyrics", "Limusic Discord"].iter().any(|s| text.contains(s));
+    if theirs {
+        text.to_owned()
+    } else {
+        text.replace("Limusic", crate::APP_NAME)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_tags_are_ours() {
+        assert_eq!(tag_version("xrnzic-v0.1.0"), Some("0.1.0"));
+        for theirs in ["v2.0.0", "native-v2.0.0-beta.6", "native", "xrnzic-vnext"] {
+            assert_eq!(tag_version(theirs), None, "{theirs}");
+        }
+        assert_eq!(
+            release_page("0.1.0"),
+            "https://github.com/Xernnn/xrnzic/releases/tag/xrnzic-v0.1.0"
+        );
+    }
+
+    #[test]
+    fn the_version_parses() {
+        assert!(semver::Version::parse(VERSION).is_ok(), "{VERSION}");
+    }
+
+    #[test]
+    fn limusics_services_keep_their_name() {
+        assert_eq!(rename("tray.show", "Show Limusic"), "Show xrnzic");
+        assert_eq!(rename("lyrics.about", "Limusic's own lyrics"), "Limusic's own lyrics");
+        assert_eq!(rename("settings.discord.app_name_placeholder", "Limusic"), "Limusic");
+        assert_eq!(rename("settings.discord.button_app", "Get Limusic"), "Get xrnzic");
+        assert_eq!(rename("toasts.x", "Limusic Lyrics is down"), "Limusic Lyrics is down");
+    }
+}

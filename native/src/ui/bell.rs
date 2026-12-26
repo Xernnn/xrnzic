@@ -280,7 +280,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
     let (mut items, read_at, update_seen, seen, views, hidden) = load();
     // An update just installed says so once, with its notes a click away. A first launch has
     // nothing to compare with.
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::xrnzic::VERSION;
     let last = state.db.get_setting("native_last_version");
     if last.as_deref() != Some(version) {
         if last.is_some() {
@@ -360,7 +360,7 @@ fn samples(bell: &mut Bell, state: &AppState, cx: &mut App) {
         .zip(ago)
         .map(|((artist, item), ago)| Item::Release { artist, item, at: now - ago })
         .collect();
-    let version = env!("CARGO_PKG_VERSION").to_owned();
+    let version = crate::xrnzic::VERSION.to_owned();
     items.push(Item::Updated { version, at: now - 3 * 3_600 });
     bell.items = items;
     // Under two days old is unread.
