@@ -222,10 +222,7 @@ fn back_row(cx: &Context<Settings>) -> Row {
             .on_click(|_, window, cx| updates::confirm_back(window, cx)),
     };
     let title = "settings.about.back_classic"; // Named apart: a hidden row is not in the search.
-    let row = Row::new(title)
-        .hint("settings.about.back_classic_hint")
-        .tall()
-        .control(button);
+    let row = Row::new(title).hint("settings.about.back_classic_hint").tall().control(button);
     match &u.classic_failed {
         Some(e) => row.below(
             div()
