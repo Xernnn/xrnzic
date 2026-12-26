@@ -209,14 +209,15 @@ impl Render for Board {
             }
             None => rows("before", &self.before, cx),
         };
-        div().flex().flex_col().gap_4().child(controls).child(
+        let list = (!body.is_empty()).then(|| {
             div()
                 .id("recognise-list")
                 .flex()
                 .flex_col()
                 .max_h(px(360.))
                 .overflow_y_scroll()
-                .children(body),
-        )
+                .children(body)
+        });
+        div().flex().flex_col().gap_4().child(controls).children(list)
     }
 }

@@ -26,6 +26,8 @@ pub const ID: &str = "LOCALDOWNLOADS";
 pub const CLIENT: &str = "download";
 /// Told to the window whenever something here changed.
 pub const CHANGED: &str = "xrnzic-downloads";
+/// Told to the window when a song asked for by itself can't be had, with why.
+pub const FAILED: &str = "xrnzic-download-failed";
 
 /// A whole song in a few requests, each bounded: an open one is served at playing speed
 /// (`audioproxy`).
@@ -78,8 +80,22 @@ pub struct List {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Index {
+    #[serde(deserialize_with = "readable")]
     songs: HashMap<String, Song>,
     lists: Vec<List>,
+}
+
+/// The songs that can be read: one that can't is left out, not the end of all the others.
+fn readable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<HashMap<String, Song>, D::Error> {
+    let all = HashMap::<String, serde_json::Value>::deserialize(d)?;
+    let read = |(id, v): (String, serde_json::Value)| match serde_json::from_value(v) {
+        Ok(song) => Some((id, song)),
+        Err(e) => {
+            tracing::warn!("downloads: a song in the index can't be read: {e}");
+            None
+        }
+    };
+    Ok(all.into_iter().filter_map(read).collect())
 }
 
 /// How far one thing is.
@@ -189,6 +205,15 @@ impl Store {
             let _ = std::fs::remove_file(self.dir.join(id));
         }
         self.save();
+    }
+
+    /// A song that can't be had. One asked for by itself is let go, so it can be asked for again,
+    /// and that answers true; in a list it waits for the next launch.
+    fn give_up(&mut self, id: &str) -> bool {
+        let alone = self.index.songs.get_mut(id).is_some_and(|k| std::mem::take(&mut k.alone));
+        self.failed.insert(id.to_owned());
+        self.sweep();
+        alone
     }
 
     /// The next song to fetch, the one asked for first leading.
@@ -476,7 +501,9 @@ pub async fn run(st: Arc<AppState>) {
             Ok(()) => PAUSE,
             Err(Stop::Gone(e)) => {
                 tracing::info!("downloads: a song can't be had: {e}");
-                with(|s| s.failed.insert(song.video_id.clone()));
+                if with(|s| s.give_up(&song.video_id)) == Some(true) {
+                    let _ = st.app.emit(FAILED, serde_json::json!({ "why": e }));
+                }
                 PAUSE
             }
             Err(Stop::Offline(e)) => {
@@ -703,6 +730,33 @@ mod tests {
         assert_eq!(s.index.lists.len(), 1);
         assert_eq!(s.page().iter().map(|s| &*s.video_id).collect::<Vec<_>>(), ["a"]);
         assert_eq!(s.next().unwrap().video_id, "b");
+    }
+
+    #[test]
+    fn one_unreadable_song_does_not_take_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().into());
+        s.index.put_list(some("one", &["a"]));
+        let mut index = serde_json::to_value(&s.index).unwrap();
+        index["songs"]["b"] = serde_json::json!({ "song": { "title": 1 }, "alone": true });
+        std::fs::write(dir.path().join("index.json"), index.to_string()).unwrap();
+        let s = Store::open(dir.path().into());
+        assert_eq!(s.index.songs.keys().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(s.index.lists.len(), 1);
+    }
+
+    #[test]
+    fn a_song_that_cannot_be_had_can_be_asked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().into());
+        s.index.put_list(some("one", &["a"]));
+        s.index
+            .songs
+            .insert("b".into(), Song { song: track("b"), alone: true, ..Default::default() });
+        assert!(s.give_up("b"));
+        assert!(!s.index.songs.contains_key("b"));
+        assert!(!s.give_up("a"), "it came with a list");
+        assert!(s.index.songs.contains_key("a") && s.next().is_none());
     }
 
     #[test]

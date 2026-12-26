@@ -141,6 +141,7 @@ pub(super) fn library_button() -> impl IntoElement {
 pub(super) fn on_event(name: &str, v: &serde_json::Value, cx: &mut App) {
     match name {
         downloads::CHANGED => cx.refresh_windows(),
+        downloads::FAILED => toast::error(cx, v["why"].as_str().unwrap_or_default()),
         limusic_core::skipping::SKIPPED => {
             let secs = v["secs"].as_f64().unwrap_or_default().round() as u64;
             let time = format!("{}:{:02}", secs / 60, secs % 60);
