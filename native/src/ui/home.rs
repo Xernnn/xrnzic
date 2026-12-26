@@ -84,6 +84,8 @@ pub struct HomePage {
     mixes_scroll: ScrollHandle,
     mixes_of: String,
     mixing: bool,
+    /// `hiding::changes` when the shelves were last read under it.
+    hiding: u64,
     /// Your artists: the artists this device played most this week, or this month when the week
     /// has too few, as the lineup's posters; and whether it is the month (D68).
     lineup: Vec<cards::Poster>,
@@ -277,6 +279,7 @@ impl HomePage {
         cx.observe(&cx.global::<nav::Ui>().library.clone(), |this, _, cx| {
             this.load_recents();
             this.splice_own(Own::Shortcuts);
+            this.rehide(cx);
             cx.notify();
         })
         .detach();
@@ -318,6 +321,7 @@ impl HomePage {
             mixes_scroll: ScrollHandle::new(),
             mixes_of: String::new(),
             mixing: false,
+            hiding: crate::hiding::changes(),
             lineup: Vec::new(),
             lineup_month: false,
             stories: Vec::new(),
@@ -612,10 +616,7 @@ impl HomePage {
         let old = self.rows.len();
         let mut sections = home.sections;
         dedupe(&mut sections);
-        for s in &mut sections {
-            s.items.retain(|i| !hidden(&i.id));
-        }
-        sections.retain(|s| !s.items.is_empty());
+        foryou::drop_hidden(&mut sections);
         // A mood's feed has no Top picks row (`layout_rows`): its shelves keep every card.
         (self.picks, self.labels) = match self.selected {
             None => take_picks(&mut sections, &self.recents),
@@ -843,6 +844,7 @@ impl HomePage {
                             if more.sections.is_empty() { None } else { more.continuation };
                         let mut sections = more.sections;
                         sections.retain(|s| s.items.len() >= FEWEST);
+                        foryou::drop_hidden(&mut sections);
                         // The saved shelves can run past where the fresh feed's next page starts.
                         this.sections.extend(sections);
                         dedupe(&mut this.sections);
@@ -1556,6 +1558,8 @@ fn kept_shelves(who: &str) -> Vec<(String, Section)> {
     let now = chrono::Local::now().timestamp();
     list.retain(|k| now - k.1 < KEPT_DAYS * 86_400);
     list.sort_by_key(|k| k.2);
+    list.iter_mut().for_each(|k| k.3.items.retain(|i| !hidden(&i.id)));
+    list.retain(|k| !k.3.items.is_empty());
     list.into_iter().map(|(key, _, _, section)| (key, section)).collect()
 }
 

@@ -47,13 +47,16 @@ fn picked(taste: &[String], own: &[String], id: &str, on: bool) -> Vec<String> {
     now
 }
 
+/// The playlists that can count as taste. Hidden ones are here too: hiding is only out of sight.
+fn lists(playlists: &[BrowseItem]) -> Vec<BrowseItem> {
+    let made = |p: &&BrowseItem| p.id != ON_REPEAT_ID && !is_mix(Some(&p.id));
+    playlists.iter().filter(made).cloned().collect()
+}
+
 impl Settings {
     pub(super) fn foryou(&self, cx: &mut Context<Self>) -> Section {
         let me = foryou::me(&self.state);
-        let lists: Vec<BrowseItem> = (cx.global::<nav::Ui>().library.read(cx).playlists.iter())
-            .filter(|p| p.id != ON_REPEAT_ID && !is_mix(Some(&p.id)))
-            .cloned()
-            .collect();
+        let lists = lists(&cx.global::<nav::Ui>().library.read(cx).playlists);
         let own: Vec<String> =
             lists.iter().filter(|p| foryou::is_own(p, &me)).map(|p| p.id.clone()).collect();
         let taste = foryou::taste(&self.state.db);
@@ -130,7 +133,9 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::picked;
+    use super::{lists, picked};
+    use innertube::BrowseItem;
+    use limusic_core::{db::Db, foryou};
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -142,6 +147,25 @@ mod tests {
         assert_eq!(picked(&[], &own, "a", false), ["b"]);
         assert_eq!(picked(&[], &own, "c", true), ["a", "b", "c"]);
         assert_eq!(picked(&ids(&["b"]), &own, "c", true), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_hidden_playlist_still_counts() {
+        let card = |id: &str| -> BrowseItem {
+            serde_json::from_value(serde_json::json!({
+                "kind": "playlist", "id": id, "title": "Mine", "subtitle": "Alex", "thumbnail": null,
+                "duration": null, "albumId": null, "playCount": null,
+            }))
+            .unwrap()
+        };
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let mine = card("VLPLtaste-test");
+        crate::hiding::set_one(&db, &mine, true);
+        assert!(crate::model::hidden(&mine.id));
+        let left = lists(&[mine.clone(), card("VLRDMM"), card("LIMUSIC_ON_REPEAT")]);
+        assert_eq!(left.iter().map(|p| &*p.id).collect::<Vec<_>>(), [&*mine.id]);
+        assert!(foryou::is_own(&left[0], "Alex"));
+        crate::hiding::set_one(&db, &mine, false);
     }
 
     #[test]

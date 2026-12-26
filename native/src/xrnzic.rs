@@ -32,6 +32,11 @@ pub fn tag_version(tag: &str) -> Option<&str> {
 /// xrnzic's own words, in English only: Limusic's catalogs belong to its translators. The first part
 /// of a key is never one of theirs, or their tests would look for it there.
 const TEXTS: &[(&str, &str)] = &[
+    ("hiding.hide", "Hide"),
+    ("hiding.show", "Show"),
+    ("hiding.done", "{name} hidden"),
+    ("hiding.list", "Hide the sidebar's playlists"),
+    ("hiding.playlists", "Hidden playlists"),
     ("foryou.title", "For you"),
     ("foryou.discover", "Discover"),
     ("foryou.about", "From your songs"),
@@ -53,6 +58,12 @@ pub fn text(key: &str) -> String {
 /// account, its Discord app and its name and badge there, its translations, its Ko-fi) keeps the
 /// name those go by.
 pub fn rename(key: &str, text: &str) -> String {
+    // The On Repeat switch covers every automatic list here (`crate::hiding`).
+    match key {
+        "settings.themes.hide_on_repeat" => return "Hide automatic playlists".into(),
+        "settings.themes.hide_on_repeat_hint" => return "On Repeat, YouTube's mixes".into(),
+        _ => {}
+    }
     const THEIRS: [&str; 10] = [
         "lyrics.",
         "lyrics_editor.",

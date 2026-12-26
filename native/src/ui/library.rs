@@ -1083,8 +1083,9 @@ impl LibraryPage {
                 });
                 // Then the most played saved albums, then the newest saved, past what Recently
                 // played shows (as Home's Top picks pass over Jump back in).
-                let fresh =
-                    |i: &&BrowseItem| !lead(i) && !self.recents.iter().any(|r| r.id == i.id);
+                let fresh = |i: &&BrowseItem| {
+                    !lead(i) && shown(i) && !self.recents.iter().any(|r| r.id == i.id)
+                };
                 let mut played: Vec<(i64, &BrowseItem)> = lib
                     .albums
                     .iter()

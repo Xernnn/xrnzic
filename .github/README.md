@@ -39,6 +39,7 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
 - For you: `crates/core/src/foryou.rs` and `foryou/` make the mixes, `native/src/ui/foryou.rs`,
   `native/src/ui/home/foryou.rs` and `native/src/ui/settings/foryou.rs` show them, and Home comes without
   YouTube's charts until Edit Home shows them. Rules in `docs/xrnzic/for-you.md`.
+- Hiding playlists: `native/src/hiding.rs` and `native/src/ui/hiding.rs`.
 - `scripts/xrnzic/`, `docs/xrnzic/` and the two `xrnzic` workflows.
 
 Limusic's own workflows are still in `.github/workflows`, switched off in the repo's settings.

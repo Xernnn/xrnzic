@@ -3,12 +3,13 @@
 use chrono::Datelike as _;
 use gpui::{div, prelude::*, px, AnyElement, Context, ScrollHandle, Window};
 use gpui_component::ActiveTheme as _;
-use innertube::BrowseItem;
+use innertube::{BrowseItem, Section};
 use limusic_core::foryou;
 
 use super::super::{cards, nav::fetch, widgets};
-use super::{feed_key, HomePage, Own};
+use super::{feed_key, HomePage, Own, Status};
 use crate::i18n::{t, tf};
+use crate::model::hidden;
 
 /// Discover and the mixes as cards.
 fn mix_cards() -> Vec<BrowseItem> {
@@ -23,7 +24,35 @@ fn mix_cards() -> Vec<BrowseItem> {
     foryou::mixes().into_iter().enumerate().map(card).collect()
 }
 
+/// Takes the hidden playlists out of `sections`, and a shelf they were all of.
+pub(super) fn drop_hidden(sections: &mut Vec<Section>) {
+    for s in sections.iter_mut() {
+        s.items.retain(|i| !hidden(&i.id));
+    }
+    sections.retain(|s| !s.items.is_empty());
+}
+
 impl HomePage {
+    /// Something was hidden or shown since the shelves were read: what is hidden goes at once, and
+    /// a fresh feed behind it brings back what no longer is.
+    pub(super) fn rehide(&mut self, cx: &mut Context<Self>) {
+        let now = crate::hiding::changes();
+        if std::mem::replace(&mut self.hiding, now) == now {
+            return;
+        }
+        drop_hidden(&mut self.sections);
+        self.kept.iter_mut().for_each(|(_, s)| s.items.retain(|i| !hidden(&i.id)));
+        self.kept.retain(|(_, s)| !s.items.is_empty());
+        let picks = std::mem::take(&mut self.picks).into_iter();
+        let labels = std::mem::take(&mut self.labels);
+        (self.picks, self.labels) = picks.zip(labels).filter(|(i, _)| !hidden(&i.id)).unzip();
+        self.relayout();
+        self.splice_own(Own::Picks);
+        if self.selected.is_none() && matches!(self.status, Status::Ready) {
+            self.fetch(None, true, cx);
+        }
+    }
+
     /// The last mixes at once, today's behind them. `again`: a new draw, asked for.
     pub(super) fn load_foryou(&mut self, again: bool, cx: &mut Context<Self>) {
         let who = feed_key(&self.state);

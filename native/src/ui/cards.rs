@@ -474,6 +474,7 @@ fn item_menu_with(
     }
     menu = super::shortcuts::menu_entry(menu, item, cx);
     menu = super::folders::menu_entry(menu, item, window, cx);
+    menu = super::hiding::menu_entry(menu, item);
     // An album's artist, where a card or a page names one with a page of its own.
     menu = menu.separator();
     let artist = item.artist_runs.iter().find_map(|r| r.id.clone());

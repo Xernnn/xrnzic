@@ -413,6 +413,7 @@ impl Settings {
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
+        let [hide_list, hidden_ones] = super::super::hiding::settings(cx);
         let interface = vec![
             radius,
             zoom_row(window, cx),
@@ -441,6 +442,8 @@ impl Settings {
                 )),
             self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
             self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
+            hide_list,
+            hidden_ones,
         ];
         vec![
             Section::new("settings.sections.theme", theme_rows),

@@ -522,13 +522,16 @@ impl Sidebar {
         let query = self.query.trim().to_lowercase();
         // The rail has no field: a name typed before it folded waits for the field to come back.
         let finding = !query.is_empty() && !self.rail;
+        if !finding && crate::hiding::list_hidden() {
+            return Vec::new();
+        }
         // Finding reaches what is switched off or hidden too: hiding a thing keeps it out of the
         // way, not out of reach.
         let keep = |i: &BrowseItem| {
             (self.kinds.is_empty() || self.kinds.contains(&*i.kind))
                 && (!finding || i.title.to_lowercase().contains(&query))
                 && (finding || !self.is_hidden(&i.id))
-                && !hidden(&i.id)
+                && (!hidden(&i.id) || (finding && crate::hiding::is_one(&i.id)))
         };
         let shows = |p: Part| finding || self.arranged.shows(p.key());
         let pins = self.pinned(lib);
@@ -962,7 +965,9 @@ impl Sidebar {
                             },
                         )
                     };
-                let m = m.separator();
+                // A playlist's own Hide covers the sidebar too.
+                let hides = off || !super::hiding::one(&it);
+                let m = if pinnable || hides { m.separator() } else { m };
                 let m = match (pinnable, pinned) {
                     (false, _) => m,
                     (_, true) => m.item(entry(t("player.unpin"), "PinOffIcon", Self::toggle_pin)),
@@ -970,6 +975,9 @@ impl Sidebar {
                         m.item(entry(t("player.pin_to_top"), "PinIcon", Self::toggle_pin))
                     }
                 };
+                if !hides {
+                    return m;
+                }
                 m.item(match off {
                     true => entry(t("sidebar.show_card"), "ViewIcon", |s, it, cx| {
                         s.show_card(&it.id, cx)
@@ -1267,7 +1275,8 @@ impl Sidebar {
     /// rail, New Playlist alone. Nothing once every part is switched off, but while finding.
     fn library_head(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let finding = self.finding && !self.rail;
-        if !finding && !Part::ALL.iter().any(|p| self.arranged.shows(p.key())) {
+        let none = !Part::ALL.iter().any(|p| self.arranged.shows(p.key()));
+        if !finding && (none || crate::hiding::list_hidden()) {
             return None;
         }
         let on = |key: &str| self.arranged.shows(key);
