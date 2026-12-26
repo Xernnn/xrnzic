@@ -69,6 +69,12 @@ struct Made {
 /// Each seed's answer and when it came.
 type Radios = HashMap<String, (i64, Vec<SongItem>)>;
 
+/// Whether plays are sent to the account's YouTube history. Off until switched on: "For you" learns
+/// here, and an account whose history was stopped stays as its owner left it.
+pub fn sends_history(db: &Db) -> bool {
+    db.get_setting("enable_history").as_deref() == Some("true")
+}
+
 pub fn is_mix(id: &str) -> bool {
     id.starts_with(PREFIX)
 }
@@ -595,6 +601,16 @@ mod tests {
         assert_eq!(taste(&d), ["VLPLa"]);
         also_taste(&d, "LOCALPLAYLIST:1".into());
         assert_eq!(taste(&d), ["VLPLa", "LOCALPLAYLIST:1"]);
+    }
+
+    #[test]
+    fn plays_go_to_youtube_only_when_asked_to() {
+        let d = db();
+        assert!(!sends_history(&d));
+        d.set_setting("enable_history", "true");
+        assert!(sends_history(&d));
+        d.set_setting("enable_history", "false");
+        assert!(!sends_history(&d));
     }
 
     #[test]

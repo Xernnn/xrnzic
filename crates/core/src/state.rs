@@ -5128,9 +5128,9 @@ impl AppState {
         }
     }
 
-    /// Watch-history ping enabled? Default on; only an explicit `"false"` disables it.
+    /// Watch-history ping enabled? Default off in xrnzic (`foryou::sends_history`).
     fn history_enabled(&self) -> bool {
-        self.db.get_setting("enable_history").map(|v| v != "false").unwrap_or(true)
+        crate::foryou::sends_history(&self.db)
     }
 
     /// Shuffle sticky across queues? Default off: turning shuffle on applies to the queue that's
