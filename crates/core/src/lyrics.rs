@@ -956,7 +956,7 @@ impl LrclibTrack {
 
 /// LRCLIB asks integrations to identify themselves via User-Agent.
 pub(crate) const LRCLIB_UA: &str =
-    concat!("Limusic v", env!("CARGO_PKG_VERSION"), " (xrnzic fork; https://github.com/Xernnn/xrnzic)");
+    concat!("Limusic v", env!("CARGO_PKG_VERSION"), " (xrnzic; https://github.com/Xernnn/xrnzic)");
 
 /// A GET to LRCLIB, carrying the two things this API wants from us: who we are, and a bound on how
 /// long we will wait. Both used to be baked into a client of our own.
@@ -1123,11 +1123,8 @@ const LRCRED_ROOT: &str = "https://lrc.red";
 
 /// Lrc.Red's terms want a User-Agent naming the app with a link and a contact email, and a link
 /// back wherever its lyrics show (the source picker's row).
-const LRCRED_UA: &str = concat!(
-    "Limusic v",
-    env!("CARGO_PKG_VERSION"),
-    " (xrnzic fork; https://github.com/Xernnn/xrnzic)"
-);
+const LRCRED_UA: &str =
+    concat!("Limusic v", env!("CARGO_PKG_VERSION"), " (xrnzic; https://github.com/Xernnn/xrnzic)");
 
 fn lrcred(url: String) -> reqwest::RequestBuilder {
     crate::http::client().get(url).header("User-Agent", LRCRED_UA)

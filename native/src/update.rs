@@ -690,8 +690,8 @@ mod tests {
 
     #[test]
     fn notes_keep_only_native_releases() {
-        assert!(release_page("2.0.0-beta.4").ends_with("/tag/native-v2.0.0-beta.4"));
-        assert!(release_page("2.0.0").ends_with("/tag/v2.0.0"));
+        assert!(release_page("2.0.0-beta.4").ends_with("/tag/xrnzic-v2.0.0-beta.4"));
+        assert!(release_page("2.0.0").ends_with("/tag/xrnzic-v2.0.0"));
         let list = serde_json::json!([
             { "tag_name": "v2.0.0", "draft": false,
               "published_at": "2026-12-26T10:00:00Z", "body": "Stable" },

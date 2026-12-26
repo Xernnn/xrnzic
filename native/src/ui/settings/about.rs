@@ -208,6 +208,35 @@ impl Settings {
     }
 }
 
+/// Back to the classic app (D119): its button, the download's progress, the last failure.
+#[allow(dead_code)] // xrnzic never was the classic app: nothing to go back to.
+fn back_row(cx: &Context<Settings>) -> Row {
+    let u = cx.global::<updates::Updates>();
+    let button = widgets::button("back-classic").outline().px_3();
+    let button = match u.classic {
+        Some(p) => button
+            .label(tf("settings.about.downloading", &[("percent", &p.to_string())]))
+            .disabled(true),
+        None => button
+            .label(t("settings.about.back_classic_button"))
+            .on_click(|_, window, cx| updates::confirm_back(window, cx)),
+    };
+    let title = "settings.about.back_classic"; // Named apart: a hidden row is not in the search.
+    let row = Row::new(title)
+        .hint("settings.about.back_classic_hint")
+        .tall()
+        .control(button);
+    match &u.classic_failed {
+        Some(e) => row.below(
+            div()
+                .text_xs()
+                .text_color(cx.theme().danger)
+                .child(tf("settings.about.back_classic_failed", &[("error", e)])),
+        ),
+        None => row,
+    }
+}
+
 /// This app's diagnostics header, unredacted: which build and how it was installed, then the
 /// lines both apps share (system, settings, env).
 fn header(db: &Db) -> String {

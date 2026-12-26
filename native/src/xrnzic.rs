@@ -78,9 +78,12 @@ mod tests {
     #[test]
     fn limusics_services_keep_their_name() {
         assert_eq!(rename("tray.show", "Show Limusic"), "Show xrnzic");
-        assert_eq!(rename("lyrics.about", "Limusic's own lyrics"), "Limusic's own lyrics");
+        assert_eq!(rename("lyrics.about.limusic", "Limusic's own lyrics"), "Limusic's own lyrics");
         assert_eq!(rename("settings.discord.app_name_placeholder", "Limusic"), "Limusic");
         assert_eq!(rename("settings.discord.button_app", "Get Limusic"), "Get xrnzic");
-        assert_eq!(rename("toasts.x", "Limusic Lyrics is down"), "Limusic Lyrics is down");
+        assert_eq!(
+            rename("settings.tabs.contributing_hint", "Limusic Lyrics is down"),
+            "Limusic Lyrics is down"
+        );
     }
 }
