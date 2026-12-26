@@ -4,7 +4,7 @@
 
 /// xrnzic's own version, apart from Limusic's in Cargo.toml: a merge never conflicts on it, and an
 /// update is offered when this one grows, whichever side the change came from.
-pub const VERSION: &str = "0.1.1";
+pub const VERSION: &str = "0.2.0";
 
 pub const REPO: &str = "https://github.com/Xernnn/xrnzic";
 
