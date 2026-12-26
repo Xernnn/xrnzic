@@ -21,6 +21,9 @@ const SURE: Duration = Duration::from_secs(4);
 /// What waits for its second click.
 static ASKED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
+/// The lists being read before their first song is fetched.
+static READING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 pub(super) fn asked(what: &str) -> bool {
     let asked = ASKED.lock().unwrap();
     asked.as_ref().is_some_and(|(w, at)| w == what && at.elapsed() < SURE)
@@ -53,7 +56,9 @@ pub(super) fn button(id: &str, songs: &[SongItem], album: bool) -> Option<AnyEle
         return None;
     }
     let kept = downloads::list(id);
+    let reading = READING.lock().unwrap().iter().any(|r| r == id);
     let label = match kept {
+        Kept::No if reading => "…".to_owned(),
         _ if kept != Kept::No && asked(id) => t("downloads.sure"),
         Kept::No => t("downloads.keep"),
         Kept::Some(have, all) if downloads::held() => format!("{have}/{all} ⏸"),
@@ -68,6 +73,7 @@ pub(super) fn button(id: &str, songs: &[SongItem], album: bool) -> Option<AnyEle
         .h(px(40.))
         .px_4()
         .on_click(move |_, _, cx| match downloads::list(&id) {
+            Kept::No if reading => {}
             Kept::No => keep(id.clone(), album, cx),
             _ if sure(&id, cx) => downloads::drop_list(&nav::state(cx), &id),
             _ => {}
@@ -76,12 +82,19 @@ pub(super) fn button(id: &str, songs: &[SongItem], album: bool) -> Option<AnyEle
 }
 
 fn keep(id: String, album: bool, cx: &mut App) {
-    let st = nav::state(cx);
+    READING.lock().unwrap().push(id.clone());
+    cx.refresh_windows();
+    let (st, asked) = (nav::state(cx), id.clone());
     let job = limusic_core::rt::spawn(async move { downloads::keep_list(&st, &id, album).await });
     cx.spawn(async move |cx| {
-        if let Err(e) = job.await.unwrap_or_else(|e| Err(e.to_string())) {
-            cx.update(|cx| toast::error(cx, e));
-        }
+        let kept = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        cx.update(|cx| {
+            READING.lock().unwrap().retain(|r| *r != asked);
+            if let Err(e) = kept {
+                toast::error(cx, e);
+            }
+            cx.refresh_windows();
+        });
     })
     .detach();
 }
