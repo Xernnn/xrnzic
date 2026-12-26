@@ -68,7 +68,9 @@ mod tests {
     #[test]
     fn home_comes_without_charts() {
         let layout = home_layout::load(&db());
-        for off in ["trending", "quick_picks", "music_videos", "new_releases", "Today's hits", "@picks"] {
+        for off in
+            ["trending", "quick_picks", "music_videos", "new_releases", "Today's hits", "@picks"]
+        {
             assert!(!layout.shows(off), "{off}");
         }
         for on in [KEY, "@shortcuts", "@hour", "listen_again", "mixed_for_you", "from_library"] {
