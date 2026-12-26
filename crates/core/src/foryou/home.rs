@@ -13,10 +13,9 @@ const BACK: char = '+';
 
 /// The shelves that stay: YouTube's from the listener's own library and plays. Every other one is a
 /// chart, a trend or a list everybody gets. The phone app hides the same ones.
-const PERSONAL: [&str; 8] = [
+const PERSONAL: [&str; 7] = [
     "listen_again",
     "listen_together",
-    "quick_picks",
     "fresh_finds",
     "from_library",
     "mixed_for_you",
@@ -69,7 +68,7 @@ mod tests {
     #[test]
     fn home_comes_without_charts() {
         let layout = home_layout::load(&db());
-        for off in ["trending", "music_videos", "new_releases", "Today's hits", "@picks"] {
+        for off in ["trending", "quick_picks", "music_videos", "new_releases", "Today's hits", "@picks"] {
             assert!(!layout.shows(off), "{off}");
         }
         for on in [KEY, "@shortcuts", "@hour", "listen_again", "mixed_for_you", "from_library"] {
