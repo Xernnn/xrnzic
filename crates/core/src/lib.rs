@@ -35,6 +35,7 @@ pub mod karaoke_runtime;
 pub mod lastfm;
 pub mod limusic;
 pub mod listenbrainz;
+mod listened;
 pub mod listentogether;
 pub mod local;
 pub mod lyrics;
