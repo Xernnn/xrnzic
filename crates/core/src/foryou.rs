@@ -12,7 +12,7 @@ use innertube::{BrowseItem, InnerTube, PlaylistPage, Session, SongItem};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{now_secs, Db};
-use crate::state::{is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID};
+use crate::state::{is_local_playlist, AppState, ON_REPEAT_ID};
 use crate::writes::{add_to_local_playlist, create_playlist, playlist_row, LIKED_MUSIC_ID};
 
 pub mod home;
@@ -113,6 +113,15 @@ pub fn taste(db: &Db) -> Vec<String> {
 pub fn set_taste(db: &Db, ids: &[String]) {
     db.set_setting(TASTE_KEY, &serde_json::json!(ids).to_string());
     TRIED.store(0, Ordering::Relaxed);
+}
+
+/// Counts `id` too. With none picked it does already, being the listener's own.
+fn also_taste(db: &Db, id: String) {
+    let mut ids = taste(db);
+    if !ids.is_empty() {
+        ids.push(id);
+        set_taste(db, &ids);
+    }
 }
 
 /// Whether a playlist counts as taste when none is picked: the listener's own, on this machine or
@@ -451,15 +460,15 @@ pub async fn copy(state: &Arc<AppState>, id: &str, title: &str) -> Result<String
     keep(state, if title.trim().is_empty() { &named } else { title }, songs).await
 }
 
-/// Copies the playlist behind a pasted link to one kept on this machine. Answers its id and name.
-pub async fn bring_in(state: &Arc<AppState>, link: &str) -> Result<(String, String), String> {
+/// Copies the playlist behind a pasted link to one kept on this machine, and counts it as taste.
+pub async fn bring_in(state: &Arc<AppState>, link: &str) -> Result<(), String> {
     let link = crate::ytlink::parse(link).filter(|l| l.kind == "playlist");
     let link = link.ok_or("That isn't a playlist link.")?;
     let (title, songs) = read(state, &link.id).await?;
     let title = if title.trim().is_empty() { "Playlist".to_owned() } else { title };
     let id = keep(state, &title, songs).await?;
-    debug_assert!(id.starts_with(LOCAL_PLAYLIST_PREFIX));
-    Ok((id, title))
+    also_taste(&state.db, id);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -543,9 +552,12 @@ mod tests {
     #[test]
     fn a_picked_taste_is_kept() {
         let d = db();
-        assert!(taste(&d).is_empty());
+        also_taste(&d, "LOCALPLAYLIST:1".into());
+        assert!(taste(&d).is_empty(), "all of the listener's own count already");
         set_taste(&d, &["VLPLa".into()]);
         assert_eq!(taste(&d), ["VLPLa"]);
+        also_taste(&d, "LOCALPLAYLIST:1".into());
+        assert_eq!(taste(&d), ["VLPLa", "LOCALPLAYLIST:1"]);
     }
 
     #[test]

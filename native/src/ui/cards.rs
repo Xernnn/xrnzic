@@ -472,8 +472,11 @@ fn item_menu_with(
             Rc::new(move |cx| nav::block_artist(cx, id.clone(), name.clone())),
         ));
     }
-    menu = super::shortcuts::menu_entry(menu, item, cx);
-    menu = super::folders::menu_entry(menu, item, window, cx);
+    // A For you mix is another one tomorrow: nowhere to keep it but as a playlist.
+    if !limusic_core::foryou::is_mix(&item.id) {
+        menu = super::shortcuts::menu_entry(menu, item, cx);
+        menu = super::folders::menu_entry(menu, item, window, cx);
+    }
     menu = super::hiding::menu_entry(menu, item);
     // An album's artist, where a card or a page names one with a page of its own.
     menu = menu.separator();

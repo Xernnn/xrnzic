@@ -12,15 +12,9 @@ const GENERIC: &str = "@generic";
 const BACK: char = '+';
 
 /// The shelves YouTube makes from the listener's own library and plays. Every other one is a chart,
-/// a trend or a list everybody gets.
-const PERSONAL: [&str; 6] = [
-    "listen_again",
-    "from_library",
-    "mixed_for_you",
-    "quick_picks",
-    "daily_discover",
-    "albums_for_you",
-];
+/// a trend or a list everybody gets. So is Quick picks for whoever has no history with YouTube.
+const PERSONAL: [&str; 5] =
+    ["listen_again", "from_library", "mixed_for_you", "daily_discover", "albums_for_you"];
 
 /// Home before anything is arranged. Top picks goes with the shelves it is dealt from.
 pub fn start() -> Layout {
@@ -67,7 +61,7 @@ mod tests {
     #[test]
     fn home_comes_without_charts() {
         let layout = home_layout::load(&db());
-        for off in ["trending", "featured_playlists", "new_releases", "Today's hits", "@picks"] {
+        for off in ["trending", "quick_picks", "new_releases", "Today's hits", "@picks"] {
             assert!(!layout.shows(off), "{off}");
         }
         for on in [KEY, "@shortcuts", "@hour", "listen_again", "mixed_for_you", "from_library"] {

@@ -95,14 +95,14 @@ impl Settings {
             .child(
                 div()
                     .w(px(300.))
-                    .on_action(move |_: &gpui_component::input::Enter, _, cx| {
-                        let _ = enter.update(cx, |s, cx| s.bring_in(cx));
+                    .on_action(move |_: &gpui_component::input::Enter, window, cx| {
+                        let _ = enter.update(cx, |s, cx| s.bring_in(window, cx));
                     })
                     .child(Input::new(&self.foryou.link).rounded(theme::radius_4xl())),
             )
             .child(
-                rows::outline("foryou-add", t("common.add"), move |_, _, cx: &mut App| {
-                    let _ = view.update(cx, |s, cx| s.bring_in(cx));
+                rows::outline("foryou-add", t("common.add"), move |_, window, cx: &mut App| {
+                    let _ = view.update(cx, |s, cx| s.bring_in(window, cx));
                 })
                 .disabled(self.foryou.adding)
                 .h_9(),
@@ -111,19 +111,25 @@ impl Settings {
     }
 
     /// Copies the playlist the field links to.
-    fn bring_in(&mut self, cx: &mut Context<Self>) {
+    fn bring_in(&mut self, window: &Window, cx: &mut Context<Self>) {
         let link = self.foryou.link.read(cx).value().trim().to_owned();
         if link.is_empty() || self.foryou.adding {
             return;
         }
         self.foryou.adding = true;
         cx.notify();
-        let st = self.state.clone();
+        let (st, window) = (self.state.clone(), window.window_handle());
         let job = async move { foryou::bring_in(&st, &link).await };
-        nav::fetch(cx, job, |this, came, cx| {
+        nav::fetch(cx, job, move |this, came, cx| {
             this.foryou.adding = false;
             match came {
-                Ok(_) => super::super::foryou::kept_one(cx),
+                Ok(()) => {
+                    super::super::foryou::kept_one(cx);
+                    let link = this.foryou.link.clone();
+                    let _ = window.update(cx, |_, window, cx| {
+                        link.update(cx, |l, cx| l.set_value("", window, cx))
+                    });
+                }
                 Err(e) => toast::error(cx, e),
             }
             cx.notify();
