@@ -7,7 +7,24 @@ its own, following Limusic's releases. The phone app is
 [xrnzic-android](https://github.com/Xernnn/xrnzic-android). Limusic's own README is
 [here](../README.md).
 
-## Requirements
+## What it adds
+
+- **For you**, first on Home: Discover and up to six mixes a day, made on this machine from your own
+  playlists. YouTube's charts and Quick picks are off Home until Edit Home shows them.
+- **Downloads**: songs, albums and playlists kept here play with no network, and a kept playlist follows
+  the real one.
+- **Skipping** the talk, credits and adverts in music videos.
+- **What song is that?** Named from the microphone, or from what this computer is playing. Only a
+  fingerprint of the sound is sent.
+- **Hiding playlists**: the automatic ones, single ones, or the sidebar's whole list.
+- Linked devices share what For you learned, the day's mixes and what is hidden, with the phone app too.
+
+The classic app is left out.
+
+## Install
+
+Take the AppImage from the [latest release](https://github.com/Xernnn/xrnzic/releases/latest), make it
+executable and open it.
 
 Linux on x86_64 with glibc 2.39 or newer (Arch, Ubuntu 24.04, Debian 13, Fedora 40), and two libraries
 from your distribution:
@@ -51,6 +68,7 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
 - For you: `crates/core/src/foryou.rs` and `foryou/` make the mixes, `native/src/ui/foryou.rs`,
   `native/src/ui/home/foryou.rs` and `native/src/ui/settings/foryou.rs` show them, and Home comes without
   YouTube's charts until Edit Home shows them. Rules in `docs/xrnzic/for-you.md`.
+- Sharing those between linked devices: `crates/core/src/devicelink/sync/xrnzic.rs` and `xrnzic/`.
 - Hiding playlists: `native/src/hiding.rs` and `native/src/ui/hiding.rs`.
 - Starting a song: `crates/core/src/potoken/keep.rs` says when to look for a better token, `steps.rs`
   logs each step's time ("step", "first audio").
