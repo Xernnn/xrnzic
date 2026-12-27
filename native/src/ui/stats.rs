@@ -648,7 +648,7 @@ fn tile(mark: &'static str, label: String, value: String, hint: Option<String>, 
                 .child(
                     div()
                         .flex_none()
-                        .font_family(theme::heading())
+                        .font_family(crate::our_font::figures(theme::heading()))
                         .text_2xl()
                         .font_weight(FontWeight::BOLD)
                         .child(value),

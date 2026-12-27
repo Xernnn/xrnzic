@@ -531,7 +531,7 @@ impl NowPlaying {
             .font_family(theme::heading())
             .font_weight(FontWeight::BOLD)
             .text_size(px((side * 0.06).clamp(20., 32.)))
-            .line_height(relative(1.15))
+            .line_height(relative(1.21))
             .line_clamp(2)
             .tooltip({
                 let title = title.clone();

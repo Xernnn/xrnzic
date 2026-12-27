@@ -930,7 +930,7 @@ impl HomePage {
                         .truncate()
                         .font_family(theme::heading())
                         .text_size(px(36.))
-                        .line_height(px(40.))
+                        .line_height(px(44.))
                         .font_weight(FontWeight::BOLD)
                         .child(self.greeting.clone()),
                 ),
