@@ -11,6 +11,8 @@ use std::sync::{LazyLock, RwLock};
 use gpui::{px, App, Global, Hsla, Pixels, SharedString};
 use gpui_component::{oklch, Theme, ThemeConfig, ThemeMode};
 
+use crate::our_font;
+
 const CSS: &str = include_str!("theme.css");
 
 /// The presets the native app draws, in the web UI's picker order (`THEMES` in theme.svelte.ts).
@@ -39,6 +41,7 @@ const FACES: &[(&str, &str)] = &[
     ("Outfit Variable", "Outfit"),
     ("DM Sans Variable", "DM Sans"),
     ("Google Sans Variable", "Google Sans"),
+    (our_font::WORDS, our_font::WORDS),
 ];
 
 /// The bundled faces by name, in the web's font list order (`FONTS` in theme.svelte.ts).
@@ -295,23 +298,25 @@ macro_rules! fonts {
 }
 
 /// Each bundled family's bold face, which the lyrics also read glyph outlines from (their glow).
-const BOLD: [(&str, &[u8]); 6] = [
+const BOLD: [(&str, &[u8]); 7] = [
     ("Oxanium", include_bytes!("../assets/fonts/Oxanium-700.ttf")),
     ("IBM Plex Sans", include_bytes!("../assets/fonts/IBMPlexSans-700.ttf")),
     ("Montserrat", include_bytes!("../assets/fonts/Montserrat-700.ttf")),
     ("Outfit", include_bytes!("../assets/fonts/Outfit-700.ttf")),
     ("DM Sans", include_bytes!("../assets/fonts/DMSans-700.ttf")),
     ("Google Sans", include_bytes!("../assets/fonts/GoogleSans-700.ttf")),
+    (our_font::WORDS, our_font::STRONG),
 ];
 
 /// Each bundled family's semibold face: the background vocals' and readings' outlines.
-const SEMIBOLD: [(&str, &[u8]); 6] = [
+const SEMIBOLD: [(&str, &[u8]); 7] = [
     ("Oxanium", include_bytes!("../assets/fonts/Oxanium-600.ttf")),
     ("IBM Plex Sans", include_bytes!("../assets/fonts/IBMPlexSans-600.ttf")),
     ("Montserrat", include_bytes!("../assets/fonts/Montserrat-600.ttf")),
     ("Outfit", include_bytes!("../assets/fonts/Outfit-600.ttf")),
     ("DM Sans", include_bytes!("../assets/fonts/DMSans-600.ttf")),
     ("Google Sans", include_bytes!("../assets/fonts/GoogleSans-600.ttf")),
+    (our_font::WORDS, our_font::STRONG),
 ];
 
 /// The bundled faces of a weight, in the order a script the first one lacks falls back through.
@@ -358,6 +363,7 @@ pub fn load_fonts(cx: &mut App) {
         "GoogleSans-500.ttf",
     );
     let bold = BOLD.iter().chain(&SEMIBOLD).map(|(_, b)| Cow::Borrowed(*b));
+    let bold = bold.chain(our_font::faces());
     if let Err(e) = cx.text_system().add_fonts(fonts.into_iter().chain(bold).collect()) {
         tracing::warn!("bundled fonts not loaded, using the system's: {e}");
     }

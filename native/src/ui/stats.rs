@@ -352,6 +352,7 @@ impl StatsPage {
                     .items_baseline()
                     .child(
                         div()
+                            .font_family(crate::our_font::figures(theme::heading()))
                             .text_size(px(big))
                             .line_height(relative(1.))
                             .font_weight(FontWeight::BOLD)

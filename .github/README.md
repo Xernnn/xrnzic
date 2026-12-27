@@ -16,6 +16,8 @@ its own, following Limusic's releases. The phone app is
 - **Skipping** the talk, credits and adverts in music videos.
 - **What song is that?** Named from the microphone, or from what this computer is playing. Only a
   fingerprint of the sound is sent.
+- **The xrn apps' type**: words in MiSans, and times and counts in handwritten numbers. Limusic's fonts are
+  still in Settings, Appearance, and the other themes keep their own.
 - **Hiding playlists**: the automatic ones, single ones, or the sidebar's whole list.
 - Linked devices share what For you learned, the day's mixes and what is hidden, with the phone app too.
 
@@ -79,6 +81,9 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
   [SponsorBlock](https://sponsor.ajay.app)'s data. Rules in `docs/xrnzic/skipping.md`.
 - Naming a song that plays: `crates/core/src/recognise.rs` and `recognise/`, `native/src/ui/recognise.rs`.
   Rules in `docs/xrnzic/recognising.md`.
+- The type: `native/src/our_font.rs`, with its files in `native/assets/fonts` (never through `fonts.py`:
+  MiSans may not be changed), a line in `theme.rs`, `theme.css` and each view whose figures stand alone, and
+  `native/vendor/gpui-fast-wgpu/src/xrnzic.rs`, which gives each weight the right MiSans file.
 - Their rows in Settings: `native/src/ui/settings/keeping.rs`.
 - `scripts/xrnzic/`, `docs/xrnzic/` and the two `xrnzic` workflows.
 
@@ -91,4 +96,10 @@ its lyrics service. If you like it, support them there. Report xrnzic's problems
 The parts to skip come from [SponsorBlock](https://sponsor.ajay.app) and its volunteers
 ([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)); the fingerprint that names a song
 follows [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
+
+The typeface is [MiSans](https://hyperos.mi.com/font/en/) by Xiaomi, used under the MiSans font licence (free
+for commercial use when the software notes that it uses MiSans). Its files,
+`native/assets/fonts/MiSansLatin-*.ttf`, are not covered by this repository's licence. The numbers are a font
+of their own, `xrnHand.ttf`, drawn for the xrn apps.
+
 Licensed under the [GPL-3.0](../LICENSE), as Limusic is. Not affiliated with YouTube or Google.

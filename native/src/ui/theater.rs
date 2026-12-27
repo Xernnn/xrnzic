@@ -1109,6 +1109,7 @@ impl Render for Chrome {
                 .items_center()
                 .gap_4()
                 .text_xs()
+                .font_family(crate::our_font::figures(cx.theme().font_family.clone()))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted)
                 // Fixed slots for the times, or the row twitches as they tick (#463).

@@ -609,6 +609,7 @@ impl Render for SeekRow {
             .items_center()
             .gap_2()
             .text_xs()
+            .font_family(crate::our_font::figures(cx.theme().font_family.clone()))
             .text_color(cx.theme().muted_foreground)
             .on_hover(cx.listener(|this, on: &bool, _, cx| {
                 this.hovered = *on;
