@@ -30,6 +30,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo fmt --check
         working-directory: native
+      - run: node --test scripts/xrnzic/*.test.mjs
 
   engine-tests:
     runs-on: ubuntu-24.04

@@ -24,7 +24,7 @@ if (run('gh', 'release', 'list', '--repo', REPO, '--limit', '200', '--json', 'ta
   die(`${tag} is already released. Raise VERSION in native/src/xrnzic.rs first.`);
 
 const id = run('gh', 'run', 'list', '--repo', REPO, '--workflow', 'xrnzic.yml', '--branch', 'xrnzic', '--commit', sha,
-  '--status', 'success', '--limit', '1', '--json', 'databaseId', '--jq', '.[0].databaseId // ""');
+  '--event', 'push', '--status', 'success', '--limit', '1', '--json', 'databaseId', '--jq', '.[0].databaseId // ""');
 if (!id) die(`GitHub has no finished, passing build of ${sha.slice(0, 8)} yet: gh run list --repo ${REPO}`);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xrnzic-release-'));
