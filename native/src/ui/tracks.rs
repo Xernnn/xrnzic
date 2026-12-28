@@ -648,6 +648,7 @@ pub(super) fn row_face_with(
             .min_w(px(34.))
             .map(|d| if table { d.text_center() } else { d.text_right() })
             .text_xs()
+            .font_family(crate::our_font::figures(cx.theme().font_family.clone()))
             .text_color(muted)
             .child(duration)
     });

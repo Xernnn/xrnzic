@@ -4,6 +4,7 @@ mod fast;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;
+mod xrnzic;
 
 pub use cosmic_text_system::*;
 pub use fast::dynamic_textures::WgpuDynamicTexture;

@@ -203,7 +203,7 @@ impl PlatformTextSystem for CosmicTextSystem {
             state.font_ids_by_family_cache[&key].as_ref()
         };
 
-        let ix = find_best_match(font, candidates, &state)?;
+        let ix = find_best_match(&crate::xrnzic::weighed(font), candidates, &state)?; // XRNZIC
 
         Ok(candidates[ix])
     }
@@ -416,6 +416,7 @@ impl CosmicTextSystemState {
             let allowed_bad_font_names = [
                 "SegoeFluentIcons", // NOTE: Segoe fluent icons postscript name is inconsistent
                 "Segoe Fluent Icons",
+                crate::xrnzic::HAND, // XRNZIC
             ];
 
             // This only decides whether a face can be a primary font. The

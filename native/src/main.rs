@@ -15,6 +15,7 @@ mod hotkeys;
 mod i18n;
 mod model;
 mod notify;
+mod our_font;
 mod pointer;
 mod probe;
 mod signin;

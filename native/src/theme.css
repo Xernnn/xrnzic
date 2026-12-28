@@ -42,8 +42,8 @@
 	--sidebar-accent-foreground: oklch(0.212 0.019 var(--hue));
 	--sidebar-border: oklch(0.922 0.005 var(--hue));
 	--sidebar-ring: oklch(0.711 0.019 var(--hue));
-	--font-sans: 'Oxanium Variable', sans-serif;
-	--font-heading: 'IBM Plex Sans Variable', sans-serif;
+	--font-sans: 'MiSans Latin', sans-serif;
+	--font-heading: 'MiSans Latin', sans-serif;
 	--font-serif: ui-serif, Georgia, serif;
 	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	/* Tailwind's stock shadow scale; a preset can replace it. */
