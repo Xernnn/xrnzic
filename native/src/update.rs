@@ -246,6 +246,7 @@ pub async fn download(update: &Update, progress: &AtomicU32) -> Result<Vec<u8>, 
         }
     }
     verify(&body, &update.signature, &pubkey())?;
+    crate::xrnzic::signed_as(&update.signature, &update.version)?;
     Ok(body)
 }
 
