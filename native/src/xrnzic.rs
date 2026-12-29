@@ -18,6 +18,22 @@ pub const MANIFEST: &str = "https://github.com/Xernnn/xrnzic/releases/latest/dow
 /// The key xrnzic's updates are signed with (minisign, base64 as the Tauri tools write it).
 pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IHhybnppYwpSV1RIcEVnSk1wQVVSRExRYjY0S1NweWNtMm1KRzdiSjZFaVJyYTd5U3Vra0pLdkQ4dHJGdkt1RAo=";
 
+/// Refuses a build that was signed as another release. The manifest that offers a version is not
+/// signed; the file name in the signature is, and names the release `scripts/xrnzic/release.mjs`
+/// made it for. Without this an old build, whose signature stays good, could be offered as new.
+pub fn signed_as(signature: &str, version: &str) -> Result<(), String> {
+    use base64::engine::general_purpose::STANDARD;
+    let refused = || format!("the download is not signed as {version}");
+    let text = base64::Engine::decode(&STANDARD, signature.trim()).map_err(|_| refused())?;
+    let text = String::from_utf8(text).map_err(|_| refused())?;
+    let signed = minisign_verify::Signature::decode(&text).map_err(|_| refused())?;
+    let name = format!("\tfile:xrnzic_{version}_x86_64.AppImage");
+    if !signed.trusted_comment().ends_with(&name) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
 /// A release's page. Its tag is `xrnzic-v<version>`: Limusic's own tags are in this repo too.
 pub fn release_page(version: &str) -> String {
     format!("{REPO}/releases/tag/xrnzic-v{version}")
@@ -118,6 +134,15 @@ mod tests {
             release_page("0.1.0"),
             "https://github.com/Xernnn/xrnzic/releases/tag/xrnzic-v0.1.0"
         );
+    }
+
+    #[test]
+    fn an_old_build_is_not_taken_for_a_new_one() {
+        // 0.4.0's own, from its latest.json.
+        const SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHhybnppYwpSVVRIcEVnSk1wQVVSQXYveUp3djdmRkJjNncxbEM4ODQ4RG1LODdIWDlUcWJxazA0SXJNNm40Z09rWHd6WWxTSVh1ZGJqanhEMVFpVXI3S3FVU21tRHpYOUlkN082c3l3UTQ9CnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjE3OTg0Mzg4MDMJZmlsZTp4cm56aWNfMC40LjBfeDg2XzY0LkFwcEltYWdlCkNTRURtbjc5TTNYcHM3K1RzVVlSS09hOWRpSG9pT25VWVh0b2Iva0VZZXBKZ2pvOWppcEl4WmlRTE5HVTZoSWQwNVlTbmZGWVdwSU5xK2dhQjYwRERnPT0K";
+        assert_eq!(signed_as(SIG, "0.4.0"), Ok(()));
+        assert!(signed_as(SIG, "0.5.0").is_err(), "offered as another release");
+        assert!(signed_as("not base64", "0.4.0").is_err());
     }
 
     #[test]

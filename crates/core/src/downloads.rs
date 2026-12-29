@@ -190,8 +190,11 @@ impl Store {
 
     fn save(&self) {
         let write = || -> std::io::Result<()> {
+            // In one piece: straight to the file, every quote and comma is a write of its own, and
+            // the window waits for the lock this is under.
+            let bytes = serde_json::to_vec(&self.index)?;
             let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
-            serde_json::to_writer(&mut file, &self.index)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
             file.persist(self.dir.join("index.json"))?;
             Ok(())
         };
