@@ -50,6 +50,7 @@ pub mod recognise;
 pub mod romanize;
 pub mod rt;
 pub mod saved;
+pub mod scrobble_import;
 pub mod shortcuts;
 pub mod skipping;
 pub mod spotify;

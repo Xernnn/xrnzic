@@ -97,7 +97,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 74] = [
+pub const NATIVE_KEYS: [&str; 75] = [
     "native_ai_filter",
     "native_ai_marked",
     "native_ai_allowed",
@@ -146,6 +146,7 @@ pub const NATIVE_KEYS: [&str; 74] = [
     "native_sidebar_order",
     "native_sidebar_shown",
     "native_sidebar_hidden",
+    "native_topbar",
     "native_theater_lyrics",
     "native_theater_queue",
     "native_theater_clock",
@@ -181,7 +182,7 @@ pub const NATIVE_KEYS: [&str; 74] = [
 /// whether it ran well enough here to retire the classic app (Windows), when it took over the
 /// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
 /// picked app icon this computer's shortcuts were given.
-pub const NATIVE_INTERNAL_KEYS: [&str; 15] = [
+pub const NATIVE_INTERNAL_KEYS: [&str; 16] = [
     "native_ai_checked_at",
     "native_front",
     "native_exe",
@@ -197,6 +198,7 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 15] = [
     "native_classic_carried",
     "native_classic_lyrics_carried",
     "native_app_icon_worn",
+    "native_window",
 ];
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the

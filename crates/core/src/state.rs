@@ -198,15 +198,11 @@ pub struct AppState {
     /// resume-position persistence.
     latest_position: AtomicU64,
     last_pos_persist: AtomicU64,
-    /// Wall-clock secs of the last position push to the OS media controls (throttled ~1s).
+    /// Wall-clock secs of the last position tick handed to Discord and Last.fm (throttled ~1s).
     last_media_push: AtomicU64,
-    /// Last `(playing, position)` actually handed to the OS media controls, so the steady-state
-    /// scrubber tick can be dropped. souvlaki emits a D-Bus `PropertiesChanged` broadcast on every
-    /// `set_playback` even when nothing changed, waking every MPRIS client on the desktop; and
-    /// MPRIS `Position` is read-on-demand, so the signal does not even carry the one value that
-    /// moved. It cannot be dropped entirely: souvlaki answers a `Position` read from the progress
-    /// of the last push, so the value still has to be refreshed periodically.
-    last_media_state: std::sync::Mutex<Option<(bool, f64)>>,
+    /// What the OS media controls were last told, so a tick they can work out themselves is
+    /// dropped ([`MediaPush::due`]).
+    last_media_state: std::sync::Mutex<Option<MediaPush>>,
     /// videoId → (the googlevideo URL the loopback proxy streams from, unix seconds it stops being
     /// treated as usable). Written by the `video_stream` command, read by `videoproxy::handle` and
     /// by `video_stream` itself: an entry that is still live answers a reopen with no network at
@@ -243,6 +239,32 @@ pub struct AppState {
     /// loaded yet and mpv's file is the one the queue left: its end, its failure and anything
     /// appended behind it are not the queue's.
     loading: AtomicU64,
+}
+
+/// A position handed to the OS media controls. Every one is a broadcast that wakes each media
+/// widget on the desktop, so only news is sent.
+#[derive(Clone, Copy)]
+struct MediaPush {
+    playing: bool,
+    pos: f64,
+    speed: f64,
+    at: std::time::Instant,
+}
+
+impl MediaPush {
+    fn new(playing: bool, pos: f64, speed: f64) -> Self {
+        Self { playing, pos, speed, at: std::time::Instant::now() }
+    }
+
+    /// Whether `pos` is news: play or pause, or a position the controls would not count to by
+    /// themselves (a seek, a stall). MPRIS counts on in the vendored souvlaki. Windows' and
+    /// macOS's controls are not trusted to and hear it every 3 seconds as well.
+    fn due(&self, playing: bool, pos: f64) -> bool {
+        let ran = if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        playing != self.playing
+            || (pos - self.pos - ran * self.speed).abs() > 1.0
+            || (cfg!(not(target_os = "linux")) && ran >= 3.0)
+    }
 }
 
 /// Repeat mode for the queue. Serialized lowercase for the UI + `queue_json`.
@@ -539,6 +561,11 @@ struct QueueState {
     /// The ids a playlist `/next` has already paired in queue `.0`, so a playlist played in order
     /// asks once per window, not once per track (`refresh_playlist_twins`, #542).
     paired: (u64, HashSet<String>),
+    /// The ids the pointer has been on in queue `.0`, so turning shuffle on partway knows which of
+    /// the rows behind the playing one were passed over and still have their turn to come.
+    /// shortcut: not saved, so after a restart every row before the playing one counts as unplayed;
+    /// save it with the queue if replays after a restart bother anyone.
+    played: (u64, HashSet<String>),
 }
 
 /// What was playing before a click replaced the whole queue, so Previous can go back to it.
@@ -559,6 +586,7 @@ struct PrevContext {
     source_name: Option<String>,
     source_id: Option<String>,
     radio: bool,
+    played: HashSet<String>,
     /// Where mpv had got to, so the track resumes instead of starting over.
     position: f64,
 }
@@ -685,6 +713,12 @@ impl QueueState {
 
     /// Move the play pointer within the same queue.
     fn seek_to(&mut self, index: usize) {
+        if self.played.0 != self.epoch {
+            self.played = (self.epoch, HashSet::new());
+        }
+        if let Some(left) = self.items.get(self.current) {
+            self.played.1.insert(left.video_id.clone());
+        }
         self.current = index;
         // Every advance and every jump routes through here, which makes it the one place the
         // one-retry marker can go stale. Without this it is "retried once, ever": a track that
@@ -753,6 +787,7 @@ impl QueueState {
         // Clamped, so `restore_context` can index with it: a queue whose tail was trimmed under a
         // pointer sitting on it would otherwise be a panic hours later, in an unrelated press.
         let current = self.current.min(self.items.len() - 1);
+        let (epoch, played) = std::mem::take(&mut self.played);
         self.prev_context = Some(PrevContext {
             items: std::mem::take(&mut self.items),
             current,
@@ -762,6 +797,7 @@ impl QueueState {
             source_name: self.source_name.take(),
             source_id: self.source_id.take(),
             radio: self.radio,
+            played: if epoch == self.epoch { played } else { HashSet::new() },
             position,
         });
     }
@@ -794,6 +830,7 @@ impl QueueState {
         let video_id = prev.items[prev.current].video_id.clone();
         self.items = prev.items;
         self.epoch += 1;
+        self.played = (self.epoch, prev.played);
         self.current = prev.current;
         self.shuffle_orig = prev.shuffle_orig;
         self.dynamic = prev.dynamic;
@@ -834,9 +871,35 @@ impl QueueState {
             && !is_mix(self.source_id.as_deref())
     }
 
+    /// Move the playlist's rows before the playing one that this queue never played behind it, for
+    /// shuffle to deal out with the rest: starting at track 55 and then turning shuffle on means
+    /// the whole playlist, not what's left of it. What was played stays in front, as history.
+    fn take_back_unplayed(&mut self, whole: bool) {
+        // A radio is no playlist: what's behind the playing song was passed over on purpose.
+        if self.radio {
+            return;
+        }
+        let none = HashSet::new();
+        let played = if self.played.0 == self.epoch { &self.played.1 } else { &none };
+        // By either version: the music video setting may have swapped a row since it played.
+        let heard = |i: &SongItem| {
+            played.contains(&i.video_id)
+                || i.counterpart.as_ref().is_some_and(|other| played.contains(other))
+        };
+        let playing = self.items[self.current].video_id.clone();
+        let rest = self.items.split_off(self.current);
+        let (back, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|i| takes_suggestion(i, whole) && i.video_id != playing && !heard(i));
+        self.current = kept.len();
+        self.items = kept;
+        self.items.extend(rest);
+        self.items.extend(back);
+    }
+
     /// Move shuffle to `next`. Turning it on snapshots the order and shuffles what's still to
-    /// play; on to dynamic only marks the queue, the suggestions arrive with their fetch
-    /// ([`AppState::top_up_suggestions`]). Turning it off restores the snapshot, which never holds
+    /// play, the playlist's rows that were passed over included; on to dynamic only marks the
+    /// queue, the suggestions arrive with their fetch ([`AppState::top_up_suggestions`]). Turning it off restores the snapshot, which never holds
     /// a suggestion, so they all go with it. Returns whether anything changed.
     fn set_shuffle(&mut self, next: Shuffle, whole: bool) -> bool {
         let cur = self.shuffle_mode();
@@ -846,6 +909,7 @@ impl QueueState {
         match (cur, next) {
             (Shuffle::Off, _) => {
                 self.shuffle_orig = Some(self.items.clone());
+                self.take_back_unplayed(whole);
                 let current = self.current;
                 shuffle_upcoming(&mut self.items, current, whole);
             }
@@ -3281,7 +3345,15 @@ impl AppState {
                     return;
                 }
                 Err(e) => {
-                    if e.affects_every_track() {
+                    // A song whose stream server is silent may be the first of an outage, and a row
+                    // dropped here is gone, so the song after it is asked first.
+                    let outage = match &e {
+                        ResolveError::StreamSilent(_) => {
+                            !self.streams_answer_after(next_idx, &next_video).await
+                        }
+                        e => e.affects_every_track(),
+                    };
+                    if outage {
                         // The next track is fine; we just cannot reach YouTube. Removing it here
                         // would delete a good row from the persisted queue, and the retry loop
                         // would do it again to the row that moved up. Leave the queue alone and
@@ -3309,6 +3381,19 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// `silent_id`, at `idx`, got no answer from its stream hosts. Do they answer for the song that
+    /// plays after it? A song that needs none (a local file, a cached URL) is no answer.
+    async fn streams_answer_after(&self, idx: usize, silent_id: &str) -> bool {
+        let after = {
+            let q = self.queue.lock().await;
+            next_index(q.items.len(), idx, q.repeat).and_then(|i| q.items.get(i)).cloned()
+        };
+        let Some(after) = after else { return false };
+        let secs = parse_duration_ms(after.duration.as_deref()) / 1000;
+        let _ = self.resolve(&after.video_id, after.is_upload, secs).await;
+        !self.orchestrator.still_silent(silent_id)
     }
 
     /// Second half of [`Self::prime_lookahead`]: hand the resolved stream to mpv and record it.
@@ -4356,6 +4441,7 @@ impl AppState {
         // New track ⇒ let the next position tick through immediately instead of waiting out the
         // ~1s throttle, so a restored seek position (and the play-state self-heal) lands at once.
         self.last_media_push.store(0, Ordering::Relaxed);
+        *self.last_media_state.lock().unwrap() = None;
     }
 
     /// The OS media widget's track (context/16).
@@ -4515,8 +4601,9 @@ impl AppState {
         if let Some(m) = &self.media {
             let pos = self.current_position();
             // Record what the controls now hold, or the next tick would repeat this very push.
-            *self.last_media_state.lock().unwrap() = Some((playing, pos));
-            m.set_playback(playing, pos, self.player.speed());
+            let speed = self.player.speed();
+            *self.last_media_state.lock().unwrap() = Some(MediaPush::new(playing, pos, speed));
+            m.set_playback(playing, pos, speed);
         }
         self.app.set_playing(playing);
         #[cfg(any(target_os = "linux", windows))]
@@ -4888,6 +4975,9 @@ impl AppState {
             })
         };
         self.emit_own(if unchanged { "queue-index" } else { "queue-changed" }, payload);
+        if let Some(m) = self.media.as_ref().filter(|_| !self.showing_remote()) {
+            m.set_modes(q.shows_shuffle(), q.repeat);
+        }
         if self.link.linked() {
             self.link.publish_status(link_status(&q, self.autoplay_enabled()));
         }
@@ -5585,33 +5675,25 @@ impl AppState {
             self.last_pos_persist.store(now, Ordering::Relaxed);
             self.db.set_setting("queue_position", &pos.to_string());
         }
-        // Update the OS scrubber (~1s), throttled separately from the DB write. Discord rides the
-        // same tick — not to redraw its bar (it runs its own clock off the timestamps we pushed)
-        // but so it can notice a seek and re-push. A tick is NOT proof of playback (mpv also fires
-        // `time-pos` on seeks while paused), so ask mpv for the play state rather than assuming it.
+        // Never ask mpv anything here: this runs on the event pump, and `mpv_get_property` is
+        // synchronous on mpv's core lock. `is_playing` is kept current by `PlayerEvent::Playing`,
+        // which mpv now pushes (it derives from `idle-active`, not just `pause`). A tick is NOT
+        // proof of playback (mpv also fires `time-pos` on seeks while paused).
+        let speed = self.player.speed();
+        if let Some(m) = &self.media {
+            let playing = self.is_playing.load(Ordering::Relaxed);
+            let mut last = self.last_media_state.lock().unwrap();
+            if last.is_none_or(|l| l.due(playing, pos)) {
+                *last = Some(MediaPush::new(playing, pos, speed));
+                drop(last);
+                m.set_playback(playing, pos, speed);
+            }
+        }
+        // Discord and Last.fm (~1s), throttled separately from the DB write. Discord not to redraw
+        // its bar (it runs its own clock off the timestamps we pushed) but so it can notice a seek
+        // and re-push.
         if now.saturating_sub(self.last_media_push.load(Ordering::Relaxed)) >= 1 {
             self.last_media_push.store(now, Ordering::Relaxed);
-            // Never ask mpv anything here — this runs on the event pump, and `mpv_get_property` is
-            // synchronous on mpv's core lock. `is_playing` is kept current by `PlayerEvent::Playing`,
-            // which mpv now pushes (it derives from `idle-active`, not just `pause`).
-            let playing = self.is_playing.load(Ordering::Relaxed);
-            let speed = self.player.speed();
-            if let Some(m) = &self.media {
-                // Push when the play state flipped, or when the position moved further than one
-                // tick of ordinary playback explains (a seek, a track change). Not every second:
-                // see `last_media_state`. At a 1 s gate this settles into a push every 2-3
-                // seconds, which keeps a polled scrubber within a couple of seconds of the truth.
-                let mut last = self.last_media_state.lock().unwrap();
-                let send = match *last {
-                    None => true,
-                    Some((p, at)) => p != playing || (pos - at).abs() > 2.0,
-                };
-                if send {
-                    *last = Some((playing, pos));
-                    drop(last);
-                    m.set_playback(playing, pos, speed);
-                }
-            }
             if let Some(d) = &self.discord {
                 d.set_position(pos, speed);
             }
@@ -6231,6 +6313,24 @@ impl AppState {
         self.change_shuffle(|_, dynamic_allowed| match mode {
             Shuffle::Dynamic if !dynamic_allowed => Shuffle::On,
             mode => mode,
+        })
+        .await;
+    }
+
+    /// Shuffle on or off from the system's media controls (#871), for the device they show.
+    pub async fn system_shuffle(self: &std::sync::Arc<Self>, on: bool) {
+        if !self.link_route(|_| Some(RemoteAction::SetShuffle { on })) {
+            self.switch_shuffle(on).await;
+        }
+    }
+
+    /// Shuffle on or off for this desktop's own queue, asked from outside the app, whose button
+    /// has two states: on leaves dynamic as it is, off ends both.
+    async fn switch_shuffle(self: &std::sync::Arc<Self>, on: bool) {
+        self.change_shuffle(|cur, _| match (on, cur) {
+            (false, _) => Shuffle::Off,
+            (true, Shuffle::Off) => Shuffle::On,
+            (true, cur) => cur,
         })
         .await;
     }
@@ -6912,15 +7012,7 @@ impl AppState {
                     self.add_to_queue(linkable_songs(&tracks, None).0, from, None).await
                 }
                 RemoteAction::ClearQueued => self.clear_queued().await,
-                // The phone's button has two states: on leaves dynamic as it is, off ends both.
-                RemoteAction::SetShuffle { on } => {
-                    self.change_shuffle(|cur, _| match (on, cur) {
-                        (false, _) => Shuffle::Off,
-                        (true, Shuffle::Off) => Shuffle::On,
-                        (true, cur) => cur,
-                    })
-                    .await
-                }
+                RemoteAction::SetShuffle { on } => self.switch_shuffle(on).await,
                 RemoteAction::SetRepeat { mode } => {
                     if let Ok(mode) = serde_json::from_value(serde_json::Value::String(mode)) {
                         self.set_repeat(mode).await;
@@ -7034,6 +7126,10 @@ impl AppState {
             sent.0 = key;
         }
         if all || sent.1 != sig {
+            if let Some(m) = &self.media {
+                let repeat = serde_json::from_value(queue["repeat"].clone()).unwrap_or_default();
+                m.set_modes(queue["shuffle"].as_bool().unwrap_or_default(), repeat);
+            }
             let _ = self.app.emit("queue-changed", queue);
             sent.1 = sig;
         }
@@ -7694,11 +7790,13 @@ fn merge_radio(
 /// What the skip toast blames. "unavailable" is right for a video YouTube would not serve, and
 /// wrong for an upload: the file is still there, the session is what failed. Issue #71.
 ///
-/// `Unreachable` and `SignInRequired` no longer reach here: `ResolveError::affects_every_track`
+/// The outages and `SignInRequired` no longer reach here: `ResolveError::affects_every_track`
 /// stops both call sites before they skip anything, because neither says anything about the track.
 fn skip_reason(e: &ResolveError) -> &'static str {
     match e {
         ResolveError::UploadUnavailable(_) | ResolveError::SignInRequired(_) => "sign-in needed",
+        ResolveError::StreamSilent(_) => "its server did not answer",
+        ResolveError::NotOffered(_) => crate::orchestrator::NOT_OFFERED,
         _ => "unavailable",
     }
 }
@@ -9182,6 +9280,22 @@ mod tests {
     }
 
     #[test]
+    fn media_controls_hear_only_what_they_cannot_count() {
+        let mut last = super::MediaPush::new(true, 60.0, 1.0);
+        last.at -= std::time::Duration::from_secs(2);
+        assert!(!last.due(true, 62.0)); // two seconds on, as they counted
+        assert!(last.due(false, 62.0)); // paused
+        assert!(last.due(true, 90.0)); // a seek
+        assert!(last.due(true, 60.0)); // a stall
+        last.speed = 2.0;
+        assert!(!last.due(true, 64.0));
+        // Paused, nothing moves until a seek does it.
+        last.playing = false;
+        assert!(!last.due(false, 60.0));
+        assert!(last.due(false, 62.0));
+    }
+
+    #[test]
     fn next_index_wraps_only_on_repeat_all() {
         assert_eq!(next_index(3, 2, RepeatMode::Off), None);
         assert_eq!(next_index(3, 2, RepeatMode::All), Some(0));
@@ -9638,6 +9752,48 @@ mod tests {
         let mut want = ids.clone();
         want.sort();
         assert_eq!(got, want);
+    }
+
+    // Started partway into a playlist, shuffle turned on after: the songs before it have their turn
+    // too, and only what was played stays behind.
+    #[test]
+    fn shuffle_turned_on_partway_takes_in_the_whole_playlist() {
+        let added = |id: &str| innertube::SongItem { queued_end: true, ..song(id, None) };
+        let mut items: Vec<_> = (0..8).map(|i| song(&format!("p{i}"), None)).collect();
+        items.insert(1, added("mine"));
+        let mut q = QueueState { items, current: 5, epoch: 3, ..QueueState::default() };
+        assert_eq!(q.items[5].video_id, "p4");
+        q.seek_to(6); // p4 was played, now p5
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p4,p5", "played rows and an add stay");
+        let mut next: Vec<_> = q.items[q.current + 1..].iter().map(|i| &*i.video_id).collect();
+        next.sort();
+        assert_eq!(next, ["p0", "p1", "p2", "p3", "p6", "p7"]);
+
+        // Off puts the playlist back in its order, still on the playing song.
+        assert!(q.set_shuffle(Shuffle::Off, false));
+        assert_eq!(q.items[q.current].video_id, "p5");
+        assert_eq!(joined(&q.items), "p0,mine,p1,p2,p3,p4,p5,p6,p7");
+
+        // Gone to another queue and Back to this one: still played, under its other version too.
+        q.keep_context(0.0);
+        q.epoch += 1;
+        let prev = q.prev_context.take().unwrap();
+        q.restore_context(prev);
+        let p4 = q.items.iter_mut().find(|i| i.video_id == "p4").unwrap();
+        (p4.video_id, p4.counterpart) = ("p4-video".into(), Some("p4".into()));
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p4-video,p5");
+        assert!(q.set_shuffle(Shuffle::Off, false));
+
+        // Another queue starts with a clean slate, and a radio has nothing to go back for.
+        q.epoch += 1;
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p5");
+        let mut q =
+            QueueState { items: playlist(4), current: 2, radio: true, ..QueueState::default() };
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..3]), "now,p0,p1");
     }
 
     #[test]

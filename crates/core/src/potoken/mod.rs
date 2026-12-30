@@ -35,6 +35,10 @@ const MINT_BUDGET: Duration = Duration::from_secs(20);
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Safety margin before the integrity token's TTL (context/04 §GenerateIT).
 const EXPIRY_MARGIN: Duration = Duration::from_secs(10 * 60);
+/// A bootstrap that has nothing to show after this long and then fails, or is given up on, marks
+/// BotGuard as stuck (see [`PoTokenGenerator::stuck`]). One that fails sooner (no network, a
+/// refused connection) costs a track start next to nothing, so the next one simply tries again.
+const STUCK_AFTER: Duration = Duration::from_secs(5);
 
 struct Minter {
     session_id: String,
@@ -99,6 +103,26 @@ pub struct PoTokenGenerator {
     miss: std::sync::Mutex<Option<Miss>>,
     /// One [`Self::warm`] at a time.
     hunting: AtomicBool,
+    /// The last bootstrap hung: some networks take the connection to `/Create` and never answer
+    /// (#613). Until a token is minted again, nobody waits for one: every caller degrades at once
+    /// and leaves a retry running behind it, so the track after the network recovers has a token.
+    stuck: AtomicBool,
+}
+
+/// Marks BotGuard as stuck when a bootstrap ends without a result after [`STUCK_AFTER`]. A drop,
+/// not a check on the result: a caller that runs out of `MINT_BUDGET` drops the bootstrap, and
+/// the mark has to be there before the minter lock goes to whoever queued behind it.
+struct Attempt<'a> {
+    started: Instant,
+    stuck: &'a AtomicBool,
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if self.started.elapsed() >= STUCK_AFTER {
+            self.stuck.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 impl PoTokenGenerator {
@@ -124,6 +148,7 @@ impl PoTokenGenerator {
             live: AtomicU8::new(LIVE_NONE),
             miss: std::sync::Mutex::new(miss),
             hunting: AtomicBool::new(false),
+            stuck: AtomicBool::new(false),
         }
     }
 
@@ -139,12 +164,16 @@ impl PoTokenGenerator {
 
     /// Session token for the `/player` request body (context/04). Cheap when cached; otherwise
     /// performs the full bootstrap (and leaves the minter warm for streaming-token mints).
-    pub async fn get_session_po_token(&self, visitor_data: &str) -> Option<String> {
+    pub async fn get_session_po_token(self: &Arc<Self>, visitor_data: &str) -> Option<String> {
         if self.runtime_bad.load(Ordering::SeqCst) {
             return None;
         }
         if let Some(token) = self.cached_session_token(visitor_data).await {
             return Some(token);
+        }
+        if self.stuck.load(Ordering::SeqCst) {
+            self.retry_in_background(visitor_data);
+            return None;
         }
         match timeout(MINT_BUDGET, self.mint_session(visitor_data)).await {
             Ok(Ok(token)) => Some(token),
@@ -154,7 +183,7 @@ impl PoTokenGenerator {
             }
             Err(_) => {
                 tracing::warn!("PoToken session mint timed out — degrading");
-                self.teardown().await;
+                self.teardown();
                 None
             }
         }
@@ -168,11 +197,15 @@ impl PoTokenGenerator {
     /// Per-video streaming token for the `&pot=` URL param (context/04). Builds/reuses the
     /// minter; call ONLY when a web-client stream URL actually resolved (post-decipher).
     pub async fn get_streaming_po_token(
-        &self,
+        self: &Arc<Self>,
         video_id: &str,
         visitor_data: &str,
     ) -> Option<String> {
         if self.runtime_bad.load(Ordering::SeqCst) {
+            return None;
+        }
+        if self.stuck.load(Ordering::SeqCst) {
+            self.retry_in_background(visitor_data);
             return None;
         }
         match timeout(MINT_BUDGET, self.mint_streaming(video_id, visitor_data)).await {
@@ -183,7 +216,7 @@ impl PoTokenGenerator {
             }
             Err(_) => {
                 tracing::warn!(video_id, "PoToken streaming mint timed out — degrading");
-                self.teardown().await;
+                self.teardown();
                 None
             }
         }
@@ -194,7 +227,7 @@ impl PoTokenGenerator {
         if matches!(e, botguard::Error::Fatal(_)) {
             self.runtime_bad.store(true, Ordering::SeqCst);
         }
-        self.teardown().await;
+        self.teardown();
     }
 
     async fn cached_session_token(&self, visitor_data: &str) -> Option<String> {
@@ -216,6 +249,10 @@ impl PoTokenGenerator {
     ) -> Result<tokio::sync::MutexGuard<'a, Option<Minter>>, botguard::Error> {
         let mut guard = self.minter.lock().await;
         if !guard.as_ref().is_some_and(|m| m.valid_for(visitor_data)) {
+            // Queued on the lock behind the bootstrap that hung: don't sit through another.
+            if self.stuck.load(Ordering::SeqCst) {
+                return Err(botguard::Error::Transient("the last bootstrap hung".into()));
+            }
             *guard = Some(self.create_minter(visitor_data).await?);
         }
         Ok(guard)
@@ -277,7 +314,10 @@ impl PoTokenGenerator {
     async fn create_minter(&self, session_id: &str) -> Result<Minter, botguard::Error> {
         // The one it replaces is freed by the bootstrap itself.
         self.live.store(LIVE_NONE, Ordering::SeqCst);
+        let attempt = Attempt { started: Instant::now(), stuck: &self.stuck };
         let b = botguard::Minter::spawn(WEB_UA.to_owned(), session_id.to_owned()).await?;
+        // It worked, however long it took.
+        std::mem::forget(attempt);
         // One lifetime, two clocks: the minter never outlives this process, so its expiry stays an
         // `Instant`, while the session token is written to disk and needs wall-clock.
         let good_for = Duration::from_secs(b.lifetime_secs).saturating_sub(EXPIRY_MARGIN);
@@ -298,6 +338,7 @@ impl PoTokenGenerator {
     /// Locks `session_token` and nothing else: every caller already holds the `minter` lock, so
     /// the one lock order in this file is minter → session_token.
     async fn store_session_token(&self, session_id: &str, token: String, good_for: Duration) {
+        self.stuck.store(false, Ordering::SeqCst); // a token was just minted: BotGuard answers
         let token = SessionToken {
             session_id: session_id.to_owned(),
             token,
@@ -337,11 +378,13 @@ impl PoTokenGenerator {
     async fn hunt(&self, visitor_data: &str) {
         let session = self.cached_session_token(visitor_data).await.is_some();
         let live = self.live_class(visitor_data).await;
-        let due = keep::due(live, session, self.miss(), now_secs());
+        let due = self.due(live, session);
         for attempt in 1..=due {
             let mut guard = self.minter.lock().await;
-            // A song may have built one meanwhile.
-            let valid = guard.as_ref().is_some_and(|m| m.valid_for(visitor_data));
+            // A song may have built one meanwhile. One left from before a bootstrap hung is not
+            // good: nothing else would end `stuck`.
+            let valid = !self.stuck.load(Ordering::SeqCst)
+                && guard.as_ref().is_some_and(|m| m.valid_for(visitor_data));
             if valid && self.live.load(Ordering::SeqCst) == LIVE_ACCEPTED {
                 return;
             }
@@ -356,6 +399,13 @@ impl PoTokenGenerator {
             }
             tracing::debug!(attempt, due, "BotGuard landed in the rejected class");
         }
+    }
+
+    /// [`keep::due`], and one at least after a bootstrap that hung: until one gets through, no song
+    /// has a token.
+    fn due(&self, live: Option<bool>, session: bool) -> usize {
+        let due = keep::due(live, session, self.miss(), now_secs());
+        due.max(usize::from(self.stuck.load(Ordering::SeqCst)))
     }
 
     /// The running minter's class, `None` when there is none for this session.
@@ -417,6 +467,11 @@ impl PoTokenGenerator {
         false
     }
 
+    /// See [`PoTokenGenerator::stuck`]. One at a time, and only when a track asked for a token.
+    fn retry_in_background(self: &Arc<Self>, visitor_data: &str) {
+        self.warm(visitor_data);
+    }
+
     /// Drop the runtime if it's been idle longer than `idle` — the mint-and-drop memory policy
     /// (Phase-0 decision): keep it warm while the queue mints, drop it when idle. Dropping the
     /// minter ends its thread and frees the V8 isolate.
@@ -430,9 +485,13 @@ impl PoTokenGenerator {
         }
     }
 
-    async fn teardown(&self) {
-        *self.minter.lock().await = None;
-        self.live.store(LIVE_NONE, Ordering::SeqCst);
+    /// Drop the runtime after a failure. A held lock means someone is replacing it already, and
+    /// waiting for them would hold a caller that is about to degrade for a whole bootstrap.
+    fn teardown(&self) {
+        if let Ok(mut guard) = self.minter.try_lock() {
+            *guard = None;
+            self.live.store(LIVE_NONE, Ordering::SeqCst);
+        }
     }
 }
 
@@ -523,6 +582,60 @@ mod tests {
         assert_eq!(g.miss(), None);
         let g = PoTokenGenerator::new(db);
         assert_eq!(g.cached_session_token("vd").await.as_deref(), Some("tok"));
+    }
+
+    /// #613 on a machine that only lands in the rejected class, where no try is due for half an hour.
+    #[tokio::test]
+    async fn a_hung_bootstrap_is_retried_when_no_other_is_due() {
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let g = PoTokenGenerator::new(db);
+        g.landed(false);
+        assert!(g.judged(false).await);
+        assert_eq!((g.due(None, true), g.due(Some(false), true)), (0, 0));
+        g.stuck.store(true, Ordering::SeqCst);
+        assert_eq!((g.due(None, true), g.due(Some(false), true)), (1, 1));
+    }
+
+    /// #613: a network that takes the connection to BotGuard and never answers. One caller pays for
+    /// finding out; after that nobody waits, and a retry gets through to the network even though
+    /// the first bootstrap never came back.
+    #[tokio::test]
+    async fn a_hung_bootstrap_costs_one_wait_and_is_retried_off_the_hot_path() {
+        // Every request BotGuard makes goes to this proxy, which accepts and says nothing.
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
+        let (tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for conn in proxy.incoming() {
+                open.push(conn);
+                let _ = tx.send(());
+            }
+        });
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let g = Arc::new(PoTokenGenerator::new(db));
+
+        // Two tracks ask at once, and the first gives up on it.
+        let (first, second) = tokio::join!(
+            timeout(STUCK_AFTER + Duration::from_secs(1), g.mint_session("vd123")),
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                g.mint_session("vd123").await
+            }
+        );
+        assert!(first.is_err(), "the bootstrap hangs");
+        assert!(second.is_err(), "whoever queued behind it is let go, not made to wait again");
+        assert!(asked.try_recv().is_ok(), "the bootstrap did reach the network");
+
+        let asked_at = Instant::now();
+        assert_eq!(g.get_session_po_token("vd123").await, None);
+        assert_eq!(g.get_streaming_po_token("vid", "vd123").await, None);
+        assert!(asked_at.elapsed() < Duration::from_secs(1), "a track start waited");
+        let retry = timeout(Duration::from_secs(20), asked.recv()).await;
+        assert!(retry.is_ok(), "the hung bootstrap still holds the thread");
+
+        g.store_session_token("vd123", "tok".to_owned(), Duration::from_secs(3600)).await;
+        assert!(!g.stuck.load(Ordering::SeqCst), "a minted token ends it");
     }
 
     #[test]

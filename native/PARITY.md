@@ -61,7 +61,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] One engine in `crates/core`, shared with the Tauri app (fa6823f8)
 - [x] Cipher on V8, no webview (abbbdb6a)
 - [x] Play, skip, seek, queue
-- [x] OS media keys and now playing
+- [x] OS media keys and now playing, with shuffle and repeat on Linux and Windows (D166)
 - [x] Toasts and loading skeletons
 - [x] Memory and GPU memory level off however long you browse: covers held while drawn or recent
       (05506d35, D51)
@@ -85,6 +85,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 
 ### Shell and navigation
 
+- [x] The window opens at the size and spot it was left at, on its screen, maximized or not (#1055, D197;
+      not yet seen on Windows and macOS)
 - [x] Own titlebar
 - [x] Past the Tauri app (D77): the titlebar redesigned, a search field in the middle that opens
       with the typeahead and Ctrl+K named beside it, Discord and Last.fm status shown only once
@@ -101,6 +103,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] New in the native app (D138): Customize sidebar, the links, library sections and buttons
       switched on or off and dragged into order, a History link, and Hide from sidebar on any one
       card, with the sidebar itself as the preview (bc574c07)
+- [x] New in the native app (D157): Customize layout, the top bar's icons dragged into order, taken
+      off or added (links, bell, equalizer, sleep timer and more) on a copy of the bar, Discord,
+      Last.fm and ListenBrainz shown while on or always, and a ListenBrainz button (65f4f5fe)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
       as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with
@@ -127,6 +132,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Command palette (18ffbefd)
 - [x] Middle-click autoscroll, as WebView2 does on Windows: hold and drag, or click and move,
       both ways, every scroller (43dec62b; not yet checked on Windows)
+- [x] On Linux a touchpad's page runs on after a flick, as it does on Windows and macOS; a tap,
+      resting fingers, a key or the next scroll stops it (D196; resting fingers not yet tried on
+      a real touchpad)
 - [x] A pen or a finger on Windows, as WebView2: a drag scrolls and coasts, a tap clicks, a long
       press opens the menu, sliders and text fields keep their drags (e22dc2bb, D94; not yet
       checked on Windows)
@@ -255,9 +263,12 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       with the picture of what they found; moods as posters of the covers inside them
 - [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
       (1926f825, b80556b5, cf7257b4; merged a4e2359a)
-- [ ] Track selection
+- [x] Track selection (D160, f1754e2dc): the playlist's select mode over the songs' rows and the videos' cards,
+      on All and on their own tabs. Past the Tauri app: one selection for songs and videos where it had
+      two bars, Ctrl or Shift starts it, Escape leaves it, ticks stay as more results load, a
+      right-click and a drag take every ticked song
 - [x] Back and forward per search (515b5689)
-- [ ] Hide videos setting
+- [x] Hide videos setting, in Settings › Playback (dcf6f9f51)
 - [x] Right-click on suggestions (515b5689)
 - [x] Explicit mark (515b5689)
 
@@ -331,6 +342,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)
+- [x] Multi-select: Ctrl or Shift on a row starts it, Escape leaves it, and a ticked row's menu queues
+      every ticked song (D160, f1754e2dc)
 - [x] Multi-select: Remove on Liked Music, an unlike per song, paced and fifty at most (766952a0, D137)
 - [x] Now playing pill on the playlist page, and on albums; it leads to the copy that is playing when
       a song is in the list twice (766952a0, D137)
@@ -434,8 +447,11 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Footer: the picker's lyric editor row, knowing about a draft (5ca4c572)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
       "115%" and commas for now)
-- [ ] LRC save and load
-- [ ] Rate and report
+- [x] LRC save and load, past the Tauri app (D159): a lyric file loads for the song playing, from the
+      picker or dropped on the lyrics (the web's went into the editor alone); the listener's own lyrics
+      save as an LRC with the timing nudge in it
+- [x] Rate and report, past the Tauri app (D159): the author sees the counts too, a second click on a
+      thumb is never lost, and what was reported stays reported when the picker is opened again
 - [x] Lyric settings: sources list (by mouse, pen or finger, or a row's menu), cover-line switches
       (c6c7a300)
 - [x] Whole-line highlighting switch (#825, from dev 2026-12-12) (c6c7a300)
@@ -466,7 +482,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Hidden pointer in calm on macOS and Windows, from the same state that hides the chrome; not
       yet seen on Windows (D98)
 - [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
-- [ ] Ambient light
+- [x] Ambient light: theater's room takes the video's colours as the player view's does
 - [x] Episode speed and skips, the same chip and lengths as the bar (4519587d)
 - [ ] The wave scrubber
 - [x] Karaoke dot, on the lyrics button while the column is closed (86ec94f2)
@@ -523,8 +539,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Share (track, card and page menus, one dialog)
 - [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
-- [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
-      web's `removable`, which also drops it from the queue)
+- [x] Remove from this playlist on a queue row and in the menus of the player bar, the now playing
+      view and theater, while your playlist plays (#1049). It leaves the open page and the queue too;
+      a song added by hand is not offered it
 
 ### Save to playlist
 
@@ -619,7 +636,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Discord settings tab with every option and a live card preview (b9cfa090)
 - [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
       (319ac7e0)
-- [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
+- [x] Scrobbling: import rules, edits and blocks from Pano Scrobbler and Web Scrobbler files, picked
+      or dropped, shown and asked about before anything is written (e9a49b15, D163). Past the Tauri app: Pano's
+      older exports, Web Scrobbler's blocked tags, what cannot come over named with its reason, and
+      several rules it read wrong (order, first match only, `$1st`, JavaScript's `\w`)
 - [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
 - [x] Sidebar Discord entry (653883bb)
 
@@ -654,7 +674,7 @@ Windows and macOS are under [Platforms](#platforms).
       tail, the tail is read from the file's end, built off the main thread, a toast says what to
       do with it, and the bug form carries the full redacted summary
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
-      update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
+      update banner switch (shared with the Tauri app). Beta versions, under the same key as there (D195)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
 - [x] Appearance: Material You (cdaead08, D130): the preset's palette, reseeded by the accent or the
       cover; its frame (titlebar and sidebar in one colour, the page a sheet with a rounded corner),
@@ -688,9 +708,9 @@ Windows and macOS are under [Platforms](#platforms).
       it kept after the app quits; found by Settings' search. Windows and macOS waiting on a
       tester
 - [ ] Appearance: matugen
-- [ ] Playback: lyric sources, ambient light, Experimental badges
+- [x] Playback: lyric sources (c6c7a300d), ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
-      select mode's Space, Escape and Ctrl+A come with it)
+      select mode's Space and Ctrl+A come with it; its Escape is built, D160)
 
 ### System integration
 
@@ -711,8 +731,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] While the bar shows another device, its song has no album, year or artist links: the link
       sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
       computer has them, from YouTube's own row
-- [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
-      `link-sync-theme`, Appearance's Match switch)
+- [x] Recent searches and the look shared with linked devices, with Appearance's Match switch; beyond
+      1.6, a face of this computer's stays when a look names none, and searches come over with their
+      removals (D158, 35de2de4)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux

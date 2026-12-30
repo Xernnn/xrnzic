@@ -333,17 +333,19 @@ fn draws(face: &[u8], letter: char) -> bool {
     ttf_parser::Face::parse(face, 0).ok().and_then(|f| f.glyph_index(letter)).is_some()
 }
 
-/// The face a crest or a halo cuts `letter` from: `family`'s own when it draws that character, else
+/// The face a crest cuts `letter` from: `family`'s own when it draws that character, else
 /// the bundled face that does (the first, IBM Plex Sans, draws every script the others lack).
 /// Oxanium, Outfit, DM Sans and Google Sans carry no Cyrillic, so a heading set to one of them gave
 /// no outline for a Cyrillic held note: the sweep left the letter clear and painted nothing over it.
-pub fn outline_face(family: &str, weight: gpui::FontWeight, letter: char) -> &'static [u8] {
+/// None for a font of the listener's own or the system's: cut from a bundled one, a held note
+/// changed font while it was sung.
+pub fn outline_face(family: &str, weight: gpui::FontWeight, letter: char) -> Option<&'static [u8]> {
     let all = outline_faces(weight);
-    let own = all.iter().find(|(f, _)| *f == family).unwrap_or(&all[1]).1;
+    let own = all.iter().find(|(f, _)| *f == family)?.1;
     if draws(own, letter) {
-        return own;
+        return Some(own);
     }
-    all.iter().map(|(_, face)| *face).find(|face| draws(face, letter)).unwrap_or(own)
+    Some(all.iter().map(|(_, face)| *face).find(|face| draws(face, letter)).unwrap_or(own))
 }
 
 /// Load the bundled faces. Once, at startup.
@@ -610,6 +612,9 @@ pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
     }
 }
 
+/// The system's face in the font lists, kept under this name ([`family`] reads it).
+pub const SYSTEM: &str = "System";
+
 /// GPUI's name for the system's interface face.
 const SYSTEM_FACE: &str = ".SystemUIFont";
 
@@ -685,6 +690,12 @@ pub fn apply_saved(db: &limusic_core::db::Db, cx: &mut App) {
     apply(&preset, dark, cx);
 }
 
+/// Light to dark and back, kept.
+pub fn flip(db: &limusic_core::db::Db, cx: &mut App) {
+    db.set_setting(MODE_KEY, if Theme::global(cx).is_dark() { "light" } else { "dark" });
+    apply_saved(db, cx);
+}
+
 static CUSTOM: RwLock<Option<Custom>> = RwLock::new(None);
 
 /// The playing cover's colour (red, green and blue 0..1) while "Adapt colors to artwork" is on and
@@ -758,7 +769,7 @@ pub fn custom() -> Custom {
 /// A family the user named: a bundled face by its name, else the system's by that name.
 fn family(name: &str) -> Option<SharedString> {
     let name = name.trim().trim_matches('\'');
-    (!name.is_empty() && name != "System").then(|| SharedString::from(name.to_owned()))
+    (!name.is_empty() && name != SYSTEM).then(|| SharedString::from(name.to_owned()))
 }
 
 /// Draw everything in `preset`, light or dark. An unknown preset is the default one.
