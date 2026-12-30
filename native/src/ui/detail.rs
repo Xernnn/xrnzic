@@ -21,13 +21,13 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as 
 use innertube::{
     AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, Rating, SongItem,
 };
-use limusic_core::state::{is_local_playlist, is_mix, AppState, RepeatMode, Shuffle, ON_REPEAT_ID};
+use limusic_core::state::{is_local_playlist, is_mix, AppState, Shuffle, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
 use super::columns::{self, Col, Set};
 use super::nav::{self, fetch, Page};
 use super::playlists::Edit;
-use super::select::{self, Selection};
+use super::select::{self, Picking, Selection};
 use super::share::ShareItem;
 use super::sidebar::Dragged;
 use super::sort::{self, Key};
@@ -146,7 +146,7 @@ pub struct DetailPage {
     /// The bar's Remove was clicked once and waits for its confirming click.
     confirm: bool,
     /// The bar, which the shell draws over the page and its hovers.
-    pub(super) select_bar: Entity<select::SelectBar>,
+    pub(super) select_bar: Entity<select::SelectBar<DetailPage>>,
     /// A playlist's sort (`ui/src/lib/sort.ts`) and its direction.
     sort: Key,
     desc: bool,
@@ -775,8 +775,14 @@ impl DetailPage {
     }
 
     /// Take a row out of your playlist (the web's `removeTrack`): gone at once, put back where it
-    /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
-    fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
+    /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin. `gone`
+    /// runs once the playlist let go of it.
+    fn remove_track(
+        &mut self,
+        row: String,
+        gone: impl FnOnce(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         // A sort fetching the list again would bring the song back (`set_sort`).
         // A move that failed would put the rows back in an order that still has it.
         if self.removing || self.resorting || self.moves.sending {
@@ -792,38 +798,38 @@ impl DetailPage {
         let Some(song) = self.take(at) else { return };
         self.singles += 1;
         cx.notify();
-        let (st, video) = (self.state.clone(), song.video_id.clone());
-        let job_id = id.clone();
-        let job = limusic_core::rt::spawn(async move {
-            writes::remove_from_playlist(&st, &job_id, &video, &row).await
-        });
-        cx.spawn(async move |this, cx| {
-            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            cx.update(|cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.singles -= 1;
-                    cx.notify();
-                });
-                match got {
-                    Ok(()) => {
-                        super::rating::reindex(cx);
-                        let (st, library) =
-                            (nav::state(cx), cx.global::<nav::Ui>().library.clone());
-                        library.update(cx, |l, cx| {
-                            if l.bump_track_count(&st, &id, -1) {
-                                cx.notify();
-                            }
-                        });
-                        super::toast::success(cx, t("toasts.removed_from_playlist"));
-                    }
-                    Err(e) => {
-                        let _ = this.update(cx, |this, cx| this.put_back(at, song, cx));
-                        super::toast::error(cx, e);
-                    }
+        let (this, video) = (cx.entity().downgrade(), song.video_id.clone());
+        let done = move |ok: bool, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.singles -= 1;
+                if !ok {
+                    this.put_back(at, song, cx);
                 }
-            })
-        })
-        .detach();
+                cx.notify();
+            });
+            if ok {
+                gone(cx);
+            }
+        };
+        remove_song(id, video, row, done, cx);
+    }
+
+    /// Take `row` out of `playlist` through this page when it lists it, so it goes from the screen
+    /// at once. `gone` comes back when it doesn't.
+    pub(super) fn remove_listed<F: FnOnce(&mut App) + 'static>(
+        &mut self,
+        playlist: &str,
+        row: &str,
+        gone: F,
+        cx: &mut Context<Self>,
+    ) -> Option<F> {
+        let here = matches!(&self.page, Page::Playlist(id) if id == playlist)
+            && self.songs().iter().any(|s| s.set_video_id.as_deref() == Some(row));
+        if !here {
+            return Some(gone);
+        }
+        self.remove_track(row.to_owned(), gone, cx);
+        None
     }
 
     /// The playlist's song at `at` out of the list, and its row off the page.
@@ -887,15 +893,6 @@ impl DetailPage {
         cx.notify();
     }
 
-    /// Into or out of select mode. Leaving drops what was ticked.
-    pub(super) fn set_selecting(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.selecting = on;
-        if !on {
-            self.clear_selection(cx);
-        }
-        cx.notify();
-    }
-
     /// The songs the rows on screen draw, in order: what a Shift range and Select all cover.
     fn shown(&self) -> Vec<usize> {
         let track = |r: &Row| match r {
@@ -912,42 +909,11 @@ impl DetailPage {
         cx.notify();
     }
 
-    /// Every row, the pages a long playlist still lacks fetched first.
-    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
-        if self.select_all {
-            return;
-        }
-        match &self.data {
-            Some(Data::Playlist(p)) if p.continuation.is_some() && !self.more_failed => {
-                self.select_all = true;
-                self.walk = true;
-                self.load_more(cx);
-            }
-            _ => self.finish_select_all(),
-        }
-        cx.notify();
-    }
-
     fn finish_select_all(&mut self) {
         self.select_all = false;
         self.confirm = false;
         let shown = self.shown();
         self.picked.select_all(&shown);
-    }
-
-    /// Untick everything. Also the newer instruction over a Select all still fetching.
-    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        self.picked.clear();
-        self.select_all = false;
-        self.confirm = false;
-        cx.notify();
-    }
-
-    /// The ticked songs, in the list's order (the sort's, when there is one).
-    fn picked_songs(&self) -> Vec<SongItem> {
-        let songs = self.songs();
-        let picked = self.order().into_iter().filter(|i| self.picked.keys.contains(i));
-        picked.filter_map(|i| songs.get(i).cloned()).collect()
     }
 
     /// The page's name, for "Playing from".
@@ -959,45 +925,9 @@ impl DetailPage {
         }
     }
 
-    /// Play next or Add to queue, the ticked songs only: never the rest of the list after them.
-    pub(super) fn queue_selected(&mut self, next: bool, cx: &mut Context<Self>) {
-        if let Some(name) = self.name() {
-            super::queue::remember_art(&name, self.art(), cx);
-        }
-        nav::enqueue(cx, self.picked_songs(), next, self.name(), None);
-    }
-
-    pub(super) fn add_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        super::picker::open_many(self.picked_songs(), false, window, cx);
-    }
-
-    /// Only the ticked songs, on repeat (#369): repeat goes on first, or autoplay would append a
-    /// radio to the short queue before they play; the hand-queued songs go too, or `play_tracks`
-    /// carries them into the loop. Done with the rows then: the player is what matters.
-    pub(super) fn loop_selected(&mut self, cx: &mut Context<Self>) {
-        let (songs, name) = (self.picked_songs(), self.name());
-        if songs.is_empty() {
-            return;
-        }
-        nav::open_player(cx);
-        nav::run(cx, move |st| {
-            Box::pin(async move {
-                st.set_repeat(RepeatMode::All).await;
-                st.clear_queued().await;
-                st.play_tracks(songs, Some(0), None, name, false, None, None).await;
-            })
-        });
-        self.set_selecting(false, cx);
-    }
-
-    pub(super) fn confirm_remove(&mut self, cx: &mut Context<Self>) {
-        self.confirm = true;
-        cx.notify();
-    }
-
     /// The bar's Remove (`removeSelected`): the ticked rows of your playlist go at once, in one
     /// request, all or nothing, and come back ticked where they were if it fails.
-    pub(super) fn remove_selected(&mut self, cx: &mut Context<Self>) {
+    fn remove_ticked(&mut self, cx: &mut Context<Self>) {
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
             return;
         };
@@ -1129,40 +1059,6 @@ impl DetailPage {
             })
         })
         .detach();
-    }
-
-    /// The selection bar shows: in select mode, out of the way of a row being dragged.
-    pub(super) fn bar_up(&self) -> bool {
-        self.selecting && self.held.is_none()
-    }
-
-    /// What the bar shows.
-    pub(super) fn bar_state(&self, cx: &App) -> select::Bar {
-        let shown = self.shown();
-        let complete = !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
-        let all =
-            complete && !shown.is_empty() && shown.iter().all(|k| self.picked.keys.contains(k));
-        // Until the last page is in, the rows on screen are not the number to offer: YouTube's own
-        // count stands in, unless a filter narrows it (typing one walks the list anyway).
-        let offer = match &self.data {
-            Some(Data::Playlist(p)) if !complete && self.query.is_empty() => p
-                .subtitle
-                .as_deref()
-                .and_then(crate::model::subtitle_count)
-                .map_or(shown.len(), |n| n as usize),
-            _ => shown.len(),
-        };
-        let liked = matches!(&self.page, Page::Playlist(id) if id == LIKED_MUSIC_ID);
-        let mine = liked || self.mine(cx);
-        select::Bar {
-            count: self.picked.keys.len(),
-            hidden: self.picked.hidden(&shown),
-            all: (!all).then_some(offer),
-            walking: self.select_all,
-            // Likes go back one at a time: queueing and saving do not wait for them.
-            busy: (self.removing && !liked) || self.singles > 0,
-            remove: mine.then_some(self.confirm),
-        }
     }
 
     /// Your playlist as the Edit dialog opens on it.
@@ -2669,11 +2565,14 @@ impl DetailPage {
             .into_any_element()
     }
 
-    /// A click on a song: it plays, or ticks in select mode (`range`: from the last one ticked).
-    fn click_row(&mut self, i: usize, range: bool, cx: &mut Context<Self>) {
-        match self.selecting {
-            true => self.pick(i, range, cx),
-            false => self.play(Some(i), false, None, cx),
+    /// A click on a song: it plays, or ticks ([`select::ticks`]).
+    fn click_row(&mut self, i: usize, tick: Option<bool>, cx: &mut Context<Self>) {
+        match tick {
+            Some(range) => {
+                self.selecting = true;
+                self.pick(i, range, cx)
+            }
+            None => self.play(Some(i), false, None, cx),
         }
     }
 
@@ -2707,7 +2606,7 @@ impl DetailPage {
                     let run = move |act: tracks::Act, cx: &mut App| {
                         let row = row.clone();
                         let _ = this.update(cx, |this, cx| match act {
-                            tracks::Act::Remove => this.remove_track(row, cx),
+                            tracks::Act::Remove => this.remove_track(row, |_| {}, cx),
                             tracks::Act::Top => this.move_to(row, false, cx),
                             tracks::Act::Bottom => this.move_to(row, true, cx),
                         });
@@ -2790,9 +2689,10 @@ impl DetailPage {
                                 from,
                                 cx,
                                 move |ev, cx| {
-                                    let range = ev.modifiers().shift;
-                                    let _ =
-                                        this.update(cx, |this, cx| this.click_row(i, range, cx));
+                                    let _ = this.update(cx, |this, cx| {
+                                        let tick = select::ticks(ev, this.selecting, cx);
+                                        this.click_row(i, tick, cx)
+                                    });
                                 },
                             ))
                             .children(bar),
@@ -3575,6 +3475,39 @@ fn is_collage(url: &str) -> bool {
         && url.split("=s").skip(1).any(|r| r.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// Take a song out of one of your playlists, by its row there (`set_video_id`), and say how it
+/// went. `done` runs with whether it did.
+pub(super) fn remove_song(
+    playlist: String,
+    video: String,
+    row: String,
+    done: impl FnOnce(bool, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let (st, id) = (nav::state(cx), playlist.clone());
+    let job = limusic_core::rt::spawn(async move {
+        writes::remove_from_playlist(&st, &id, &video, &row).await
+    });
+    cx.spawn(async move |cx| {
+        let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| {
+            done(got.is_ok(), cx);
+            if let Err(e) = got {
+                return super::toast::error(cx, e);
+            }
+            super::rating::reindex(cx);
+            let (st, library) = (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+            library.update(cx, |l, cx| {
+                if l.bump_track_count(&st, &playlist, -1) {
+                    cx.notify();
+                }
+            });
+            super::toast::success(cx, t("toasts.removed_from_playlist"));
+        });
+    })
+    .detach();
+}
+
 /// The header's page as a card, for its ⋮ menu.
 /// The filter's match (`filterTracks`): `query`, already lowercased, in the title, the artists or
 /// the album.
@@ -3769,6 +3702,99 @@ fn shuffle_control(
         });
     })
     .into_any_element()
+}
+
+impl Picking for DetailPage {
+    /// The selection bar shows: in select mode, out of the way of a row being dragged.
+    fn bar_up(&self) -> bool {
+        self.selecting && self.held.is_none()
+    }
+
+    /// What the bar shows.
+    fn bar_state(&self, cx: &App) -> select::Bar {
+        let shown = self.shown();
+        let complete = !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        let all =
+            complete && !shown.is_empty() && shown.iter().all(|k| self.picked.keys.contains(k));
+        // Until the last page is in, the rows on screen are not the number to offer: YouTube's own
+        // count stands in, unless a filter narrows it (typing one walks the list anyway).
+        let offer = match &self.data {
+            Some(Data::Playlist(p)) if !complete && self.query.is_empty() => p
+                .subtitle
+                .as_deref()
+                .and_then(crate::model::subtitle_count)
+                .map_or(shown.len(), |n| n as usize),
+            _ => shown.len(),
+        };
+        let liked = matches!(&self.page, Page::Playlist(id) if id == LIKED_MUSIC_ID);
+        let mine = liked || self.mine(cx);
+        select::Bar {
+            count: self.picked.keys.len(),
+            hidden: self.picked.hidden(&shown),
+            all: (!all).then_some(offer),
+            walking: self.select_all,
+            // Likes go back one at a time: queueing and saving do not wait for them.
+            busy: (self.removing && !liked) || self.singles > 0,
+            remove: mine.then_some(self.confirm),
+        }
+    }
+
+    /// The ticked songs, in the list's order (the sort's, when there is one).
+    fn picked_songs(&self) -> Vec<SongItem> {
+        let songs = self.songs();
+        let picked = self.order().into_iter().filter(|i| self.picked.keys.contains(i));
+        picked.filter_map(|i| songs.get(i).cloned()).collect()
+    }
+
+    /// Into or out of select mode. Leaving drops what was ticked.
+    fn set_selecting(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.selecting = on;
+        if !on {
+            self.clear_selection(cx);
+        }
+        cx.notify();
+    }
+
+    /// Every row, the pages a long playlist still lacks fetched first.
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        if self.select_all {
+            return;
+        }
+        match &self.data {
+            Some(Data::Playlist(p)) if p.continuation.is_some() && !self.more_failed => {
+                self.select_all = true;
+                self.walk = true;
+                self.load_more(cx);
+            }
+            _ => self.finish_select_all(),
+        }
+        cx.notify();
+    }
+
+    /// Untick everything. Also the newer instruction over a Select all still fetching.
+    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.picked.clear();
+        self.select_all = false;
+        self.confirm = false;
+        cx.notify();
+    }
+
+    fn source(&self, cx: &mut Context<Self>) -> Option<String> {
+        let name = self.name();
+        if let Some(name) = &name {
+            super::queue::remember_art(name, self.art(), cx);
+        }
+        name
+    }
+
+    fn confirm_remove(&mut self, cx: &mut Context<Self>) {
+        self.confirm = true;
+        cx.notify();
+    }
+
+    fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        self.remove_ticked(cx)
+    }
 }
 
 impl Render for DetailPage {

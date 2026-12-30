@@ -193,6 +193,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.sections.theme", None, None),
             ("settings.themes.mode", Some("settings.themes.mode_hint"), None),
+            ("settings.themes.match", Some("settings.themes.match_hint_any"), None),
         ],
     ),
     (
@@ -221,7 +222,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.themes.now_playing_pill_hint"),
                 None,
             ),
-            ("settings.themes.sidebar", Some("settings.themes.sidebar_hint"), None),
+            ("settings.themes.bars", Some("settings.themes.bars_hint"), None),
             ("settings.themes.hide_liked", Some("settings.themes.hide_liked_hint"), None),
             ("settings.themes.hide_on_repeat", Some("settings.themes.hide_on_repeat_hint"), None),
         ],
