@@ -11,6 +11,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use innertube::SongItem;
 use serde::Deserialize;
+use tokio::sync::mpsc::{channel, Receiver, Sender};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 use crate::db::Db;
@@ -65,18 +66,30 @@ pub fn stop() {
     TURN.fetch_add(1, Ordering::SeqCst);
 }
 
-/// The recorder, ended with whatever holds it.
-struct Recorder(Child);
+/// The recorder and what it hears. It ends with whoever listens, also when it writes nothing.
+struct Recorder {
+    child: Child,
+    heard: Receiver<Vec<i16>>,
+}
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
+fn start(mut command: Command, turn: u64) -> Option<Recorder> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let out = child.stdout.take()?;
+    let (tx, heard) = channel(ASK_AT.len());
+    crate::rt::spawn_blocking(move || record(out, turn, tx));
+    Some(Recorder { child, heard })
+}
+
 /// PulseAudio's recorder, which PipeWire answers too, else PipeWire's own.
-fn recorder(source: Source) -> Option<Recorder> {
+fn recorder(source: Source, turn: u64) -> Option<Recorder> {
     let device = match source {
         Source::Microphone => "@DEFAULT_SOURCE@",
         Source::Computer => "@DEFAULT_MONITOR@",
@@ -93,16 +106,12 @@ fn recorder(source: Source) -> Option<Recorder> {
         pipewire.args(["-P", "{ stream.capture.sink = true }"]);
     }
     pipewire.arg("-");
-    [pulse, pipewire].into_iter().find_map(|mut c| {
-        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        c.spawn().ok().map(Recorder)
-    })
+    [pulse, pipewire].into_iter().find_map(|command| start(command, turn))
 }
 
 /// Reads the recorder until the last asking, sending what came at each. Ends early once `turn` is
 /// over or nobody waits for more.
-fn record(mut from: Recorder, turn: u64, tx: tokio::sync::mpsc::Sender<Vec<i16>>) {
-    let Some(mut out) = from.0.stdout.take() else { return };
+fn record(mut out: impl Read, turn: u64, tx: Sender<Vec<i16>>) {
     let mut heard: Vec<u8> = Vec::new();
     let mut buf = [0u8; 3200];
     for secs in ASK_AT {
@@ -134,13 +143,11 @@ pub async fn listen(st: &Arc<AppState>, source: Source) -> Result<Found, Trouble
     if source == Source::Microphone {
         st.pause().await;
     }
-    let from = recorder(source).ok_or(Trouble::NoRecorder)?;
-    let (tx, mut rx) = tokio::sync::mpsc::channel(ASK_AT.len());
-    crate::rt::spawn_blocking(move || record(from, turn, tx));
+    let mut from = recorder(source, turn).ok_or(Trouble::NoRecorder)?;
     // A recorder with nothing to record from writes nothing at all.
     let wait = Duration::from_secs(ASK_AT[2] as u64 + 5);
     let mut trouble = Trouble::NoRecorder;
-    while let Ok(Some(sound)) = tokio::time::timeout(wait, rx.recv()).await {
+    while let Ok(Some(sound)) = tokio::time::timeout(wait, from.heard.recv()).await {
         if over() {
             return Err(Trouble::Stopped);
         }
@@ -149,7 +156,10 @@ pub async fn listen(st: &Arc<AppState>, source: Source) -> Result<Found, Trouble
             continue;
         }
         match name(&sound).await {
-            Ok(Some(track)) if !over() => return Ok(find(st, track).await),
+            Ok(Some(track)) if !over() => {
+                drop(from);
+                return Ok(find(st, track).await);
+            }
             Ok(None) => trouble = Trouble::Unknown,
             Err(e) => {
                 tracing::warn!("recognising: {e}");
@@ -362,6 +372,21 @@ mod tests {
         let id = uuid();
         assert_eq!((id.len(), &id[14..15]), (36, "4"), "{id}");
         assert!(silent(&[0, 49, -49]) && !silent(&[0, -50]));
+    }
+
+    /// One with nothing to record from writes nothing, and the thread reading it waited for ever:
+    /// the recorder stayed, the microphone with it, until the app was closed.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_recorder_that_writes_nothing_ends_with_the_listening() {
+        let mut silent = Command::new("sleep");
+        silent.arg("60");
+        let from = start(silent, TURN.load(Ordering::SeqCst)).unwrap();
+        let process = std::path::PathBuf::from(format!("/proc/{}", from.child.id()));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(process.exists());
+        drop(from);
+        assert!(!process.exists());
     }
 
     #[test]
