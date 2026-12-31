@@ -26,6 +26,8 @@ pub use eq::{spectrum_hz, Band, BandKind, EqCurve, SPECTRUM_BANDS};
 
 mod starve;
 
+mod voices;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("mpv: {0}")]
@@ -153,6 +155,8 @@ struct AudioFilters {
     speed: f64,
     semitones: i32,
     reverb: Reverb,
+    /// Speech evened out (xrnzic, `docs/xrnzic/listening.md`).
+    voices: bool,
     /// The equalizer's filters (`eq.rs`), whose values are not part of the chain's text.
     eq: eq::Slots,
     /// The spectrum's entry on each deck, for a sound of this many channels; 0 for none.
@@ -537,6 +541,7 @@ impl Player {
                 speed: 1.0,
                 semitones: 0,
                 reverb: Reverb::default(),
+                voices: false,
                 eq: eq::Slots::default(),
                 meter: [0; 2],
             }),
@@ -1279,6 +1284,25 @@ impl Player {
         Ok(())
     }
 
+    /// Speech evened out, a quiet voice nearer a loud one, on both decks.
+    pub fn set_voices(&self, on: bool) -> Result<(), Error> {
+        let mut af = self.decks.af.lock().unwrap();
+        if af.voices == on {
+            return Ok(());
+        }
+        let (previous, wanted) = (*af, AudioFilters { voices: on, ..*af });
+        for deck in 0..2 {
+            if let Err(e) = apply_filters(&self.decks, deck, &wanted) {
+                for rollback in 0..2 {
+                    let _ = apply_filters(&self.decks, rollback, &previous);
+                }
+                return Err(e);
+            }
+        }
+        *af = wanted;
+        Ok(())
+    }
+
     pub fn speed(&self) -> f64 {
         self.decks.speed()
     }
@@ -1325,6 +1349,12 @@ fn ensure_reverb_asset(decks: &Decks, preset: u8) -> Result<std::path::PathBuf, 
 fn apply_filters(decks: &Decks, deck: usize, af: &AudioFilters) -> Result<(), Error> {
     let Some(mpv) = decks.mpv(deck) else { return Ok(()) };
     let mut chain = af_chain(af.gain[deck], 0, 1.0);
+    if af.voices {
+        if !chain.is_empty() {
+            chain.push(',');
+        }
+        chain.push_str(voices::FILTER);
+    }
     if !af.eq.is_empty() {
         if !chain.is_empty() {
             chain.push(',');
