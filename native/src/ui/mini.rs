@@ -553,6 +553,7 @@ impl MiniPlayer {
             SliderEvent::Release(v) => {
                 this.seeking = false;
                 let to = v.start() as f64 * this.models.playback.read(cx).duration;
+                super::listening::jumped(&this.models.playback, to, cx);
                 this.models.playback.update(cx, |p, _| {
                     p.position = to;
                     p.position_at = Instant::now();
@@ -1252,11 +1253,11 @@ impl Render for MiniPlayer {
                 .child(if live {
                     live_badge(cx).into_any_element()
                 } else if theme::extra(cx).material {
-                    gpui::AnyView::from(self.wave.clone())
-                        .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
-                        .into_any_element()
+                    let wave = gpui::AnyView::from(self.wave.clone())
+                        .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)));
+                    super::chapters::titled(wave.into_any_element(), cx)
                 } else {
-                    range_in(
+                    super::chapters::seek(
                         "mini-seek",
                         &self.seek,
                         !can_seek,

@@ -3,7 +3,7 @@
 
 use gpui::{div, prelude::*, AnyElement, Context};
 use gpui_component::{ActiveTheme as _, Sizable as _};
-use limusic_core::{downloads, skipping};
+use limusic_core::{downloads, listening, skipping};
 
 use super::super::downloads::{asked, sure};
 use super::rows::Row;
@@ -18,6 +18,12 @@ pub(super) fn skip(s: &Settings, cx: &Context<Settings>) -> Row {
         cx,
         |_, _, _| {},
     ))
+}
+
+/// The seconds back and forward round play, in songs as in episodes.
+pub(super) fn song_skips(s: &Settings, cx: &Context<Settings>) -> Row {
+    Row::new("listening.song_skips")
+        .control(s.flag(listening::SONG_SKIPS, true, cx, |_, _, cx| cx.refresh_windows()))
 }
 
 /// What the downloads take, and the button that removes them all.

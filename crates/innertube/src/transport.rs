@@ -231,7 +231,7 @@ struct HealState {
 /// never held across an `.await`, so a std `RwLock` is right (no async lock needed).
 #[derive(Clone)]
 pub struct InnerTube {
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
     session: Arc<RwLock<Session>>,
     /// "Hide music videos" (off by default): drop non-ATV rows from the surfaces YouTube
     /// generates. Shared like `session` so a settings toggle reaches every clone, and an atomic

@@ -107,7 +107,7 @@ pub(super) fn available(items: &[SongItem], album_page: bool, collaborative: boo
         Col::Album => !album_page && items.iter().any(|i| i.album.is_some()),
         Col::Added => !collaborative && items.iter().any(|i| i.added_at.is_some()),
         Col::By => items.iter().any(|i| !i.added_by_avatars.is_empty()),
-        Col::Plays => items.iter().any(|i| i.play_count.is_some()),
+        Col::Plays => items.iter().any(super::views::shown),
         // Your plays is this device's history.
         Col::Mine => true,
     }))

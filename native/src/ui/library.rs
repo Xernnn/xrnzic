@@ -1797,6 +1797,7 @@ impl LibraryPage {
                 RowOpts {
                     index: Some(k),
                     active: playing == Some(song.video_id.as_str()),
+                    plays: true,
                     ..Default::default()
                 },
                 from,

@@ -122,6 +122,9 @@ pub(crate) struct Playing {
     pub id: String,
     pub length: f64,
     pub fading: bool,
+    pub episode: bool,
+    pub live: bool,
+    pub paused: bool,
 }
 
 static FADED: AtomicBool = AtomicBool::new(false);
@@ -135,7 +138,7 @@ pub fn enabled(db: &Db) -> bool {
 
 /// Every position mpv reports while music plays.
 pub async fn tick(st: &AppState, pos: f64) {
-    let Some(Playing { id, length, fading }) = st.playing_now() else { return };
+    let Some(Playing { id, length, fading, .. }) = st.playing_now() else { return };
     if fading {
         // Two songs at once: whichever comes out of it is a new play.
         FADED.store(true, Ordering::Relaxed);

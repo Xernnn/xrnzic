@@ -64,6 +64,46 @@ pub fn success_link(cx: &mut App, msg: impl Into<SharedString>, label: String, u
     show_with(cx, Kind::Success, msg.into(), Some((label, url)));
 }
 
+/// A notice with a way back (`listening.rs`): a small button that runs `run` and closes the toast.
+pub(super) fn offer(
+    cx: &mut App,
+    msg: String,
+    label: String,
+    run: impl Fn(&mut App) + Clone + 'static,
+) {
+    cx.defer(move |cx| {
+        Theme::global_mut(cx).notification.margins.bottom =
+            px(super::foot(cx) + super::updates::lift(cx) + AIR);
+        let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) else { return };
+        let note = note(Kind::Info, msg.into(), cx)
+            // One at a time: the newest stands in for the last.
+            .id::<Offer>()
+            .action(move |_, _, cx| {
+                let (me, run) = (cx.entity(), run.clone());
+                super::widgets::button("toast-offer").outline().label(label.clone()).on_click(
+                    move |_, window, cx| {
+                        run(cx);
+                        me.update(cx, |n, cx| n.dismiss(window, cx));
+                    },
+                )
+            })
+            .autohide(true);
+        let w = gpui::AnyWindowHandle::from(w);
+        let _ = w.update(cx, |_, window, cx| window.push_notification(note, cx));
+    });
+}
+
+struct Offer;
+
+/// Takes the last [`offer`] down, before its time is up.
+pub(super) fn withdraw(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) else { return };
+        let w = gpui::AnyWindowHandle::from(w);
+        let _ = w.update(cx, |_, window, cx| window.remove_notification::<Offer>(cx));
+    });
+}
+
 fn show(cx: &mut App, kind: Kind, msg: SharedString) {
     show_with(cx, kind, msg, None);
 }

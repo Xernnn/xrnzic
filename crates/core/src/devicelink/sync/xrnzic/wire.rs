@@ -9,11 +9,13 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
 use super::super::{play_from_wire, play_to_wire, video_id_ok};
+use crate::listening::{Place, Places};
 
 /// A message larger than this goes without its mixes.
 const MOST_BYTES: usize = 200_000;
 const MOST_IDS: usize = 500;
 const MOST_SKIPS: usize = 1000;
+const MOST_PLACES: usize = 300;
 const MOST_LISTS: usize = 10;
 const MOST_SONGS: usize = 100;
 const MOST_TEXT: usize = 300;
@@ -56,6 +58,7 @@ pub struct Shared {
     pub taste: Taste,
     pub hiding: Hiding,
     pub skips: BTreeMap<String, u32>,
+    pub places: Places,
     pub mixes: Option<Mixes>,
 }
 
@@ -106,6 +109,11 @@ impl Shared {
                     "playlists": hidden }),
         );
         m.insert("skips".into(), json!(self.skips));
+        // A file on this machine has no id the other devices know.
+        let places: BTreeMap<_, _> = self.places.iter().filter(|(id, _)| video_id_ok(id)).collect();
+        if !places.is_empty() {
+            m.insert("places".into(), json!(places));
+        }
         if let Some(x) = self.mixes.as_ref().filter(|_| mixes) {
             let list = |l: &List| {
                 let songs: Vec<Value> = l.songs.iter().filter_map(song_to_wire).collect();
@@ -181,6 +189,18 @@ pub fn take(mine: &Shared, msg: &Value, account: Option<&str>, now: i64) -> Shar
         if let Some(times) = times.filter(|_| video_id_ok(id)) {
             let here = new.skips.entry(id.clone()).or_default();
             *here = times.max(*here);
+        }
+    }
+
+    for (id, p) in msg["places"].as_object().into_iter().flatten().take(MOST_PLACES) {
+        let last = mine.places.get(id).map_or(0, |here| here.at_ms);
+        let (Some(at_ms), Some(s), Some(of)) =
+            (time(p, "at_ms", last), p["s"].as_u64(), p["of"].as_u64())
+        else {
+            continue;
+        };
+        if video_id_ok(id) && s <= of && of <= 86_400 {
+            new.places.insert(id.clone(), Place { at_ms, s: s as u32, of: of as u32 });
         }
     }
 
@@ -273,7 +293,7 @@ mod tests {
         let mine = holding(&all["mine"]);
         assert_eq!(Value::Object(mine.parts(true)), all["mine"]);
         let cases = all["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 18);
+        assert_eq!(cases.len(), 20);
         for case in cases {
             let whose = match case.get("account") {
                 Some(a) => a.as_str().map(str::to_owned),

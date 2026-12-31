@@ -469,6 +469,7 @@ impl StatsPage {
             index: Some(i),
             active: self.now.as_deref() == Some(song.video_id.as_str()),
             plays: true,
+            mine: true,
             wide: vw >= 1024.,
             ..Default::default()
         };

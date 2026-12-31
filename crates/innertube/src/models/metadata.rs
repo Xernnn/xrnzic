@@ -339,6 +339,15 @@ pub fn parse_search(root: &Value) -> SearchResult {
     SearchResult { items, continuation: super::browse::continuation_token(root) }
 }
 
+/// The description in the WEB client's `next` ([`crate::InnerTube::description`]).
+pub fn parse_description(value: &serde_json::Value) -> Option<String> {
+    let page = &value["contents"]["twoColumnWatchNextResults"]["results"]["results"]["contents"];
+    page.as_array()?.iter().find_map(|c| {
+        let text = &c["videoSecondaryInfoRenderer"]["attributedDescription"]["content"];
+        text.as_str().map(str::to_owned)
+    })
+}
+
 /// Parse a `next` response into the up-next queue + continuation token. context/08.
 pub fn parse_next(root: &Value) -> NextResult {
     let mut items = Vec::new();
@@ -711,6 +720,7 @@ pub(crate) fn parse_episode_item(node: &Value) -> Option<SongItem> {
         // otherwise drop. Video mode still reads the player response, so video podcasts keep it.
         is_video: false,
         is_episode: true,
+        play_count: crate::views::episode_views(node).map(|v| crate::views::cut(&v).to_owned()),
         library: library_toggle(node),
         ..Default::default()
     })
