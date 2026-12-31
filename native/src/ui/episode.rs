@@ -16,7 +16,9 @@ use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::popover::{Popover, PopoverState};
+use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _};
+use limusic_core::listening;
 use limusic_core::state::AppState;
 
 use super::widgets::{button, ghost, icon};
@@ -284,13 +286,29 @@ fn panel(pop: Entity<PopoverState>, cx: &mut App) -> AnyElement {
         })
         .into_any_element()
     });
+    let voices = {
+        let on = listening::voices(&nav::state(cx).db);
+        let pop = pop.clone();
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_sm()
+            .child(t("listening.voices"))
+            .child(Switch::new("even-voices").checked(on).on_change(move |on, _, cx| {
+                listening::set_voices(&nav::state(cx), *on);
+                pop.update(cx, |_, cx| cx.notify());
+            }))
+    };
     let skips = skips(cx);
     let lengths = |back: bool| {
         let now = skips.of(back);
         div()
             .px(px(6.))
             .pb_2()
-            .child(div().px_1().pb_1().text_xs().text_color(muted).child(t(if back {
+            .child(div().px(px(10.)).pb_1().text_xs().text_color(muted).child(t(if back {
                 "player.skip_back_short"
             } else {
                 "player.skip_forward_short"
@@ -332,6 +350,7 @@ fn panel(pop: Entity<PopoverState>, cx: &mut App) -> AnyElement {
         .flex()
         .flex_col()
         .child(div().p(px(6.)).child(heading("player.speed")).children(rows))
+        .child(div().border_t_1().border_color(border).p(px(6.)).child(voices))
         .child(
             div()
                 .border_t_1()

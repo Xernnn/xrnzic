@@ -42,6 +42,7 @@ mod karaoke;
 mod keys;
 mod library;
 mod linked;
+mod listening;
 mod lyrics;
 mod mini;
 pub mod motion;
@@ -304,6 +305,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     together::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
                     linked::on_event(&name, &v, cx);
+                    listening::on_event(&name, &v, cx);
                     foryou::on_event(&name, &v, cx);
                     downloads::on_event(&name, &v, cx);
                     sleep::on_event(&name, &v, cx);

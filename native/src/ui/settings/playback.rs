@@ -115,6 +115,7 @@ impl Settings {
                 nav::run(cx, move |st| Box::pin(async move { st.autoplay_changed(on).await }))
             }),
             super::keeping::skip(self, cx),
+            super::keeping::song_skips(self, cx),
             switch_row(self, "crossfade", false, cx, |_, _, cx| apply_crossfade(cx))
                 .badge(experimental.clone()),
         ];

@@ -520,6 +520,7 @@ impl SeekRow {
                 this.seeking = false;
                 cx.notify();
                 let to = v.start() as f64 * this.playback.read(cx).duration;
+                super::listening::jumped(&this.playback, to, cx);
                 // Where it was let go, until mpv's next tick confirms it.
                 this.playback.update(cx, |p, _| {
                     p.position = to;
@@ -642,6 +643,7 @@ impl Render for PlayerBar {
         let live = pb.live;
         let episode = super::episode::playing(pb);
         let speed_chip = super::episode::speed_here(pb, cx);
+        let skips = super::listening::skips(pb, cx);
         let now = pb.now.clone();
         let error = pb.error.clone();
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
@@ -672,7 +674,9 @@ impl Render for PlayerBar {
 
         // The sleep timer pauses this computer, so nothing of it while the bar is another device's.
         let remote = super::devices::model(cx).read(cx).remote();
-        let sleep_words = pill_words(card_w, episode).filter(|_| !remote);
+        // In songs too, where the whole row has room.
+        let skips = skips && (episode || episode_keeps(card_w).0);
+        let sleep_words = pill_words(card_w, skips).filter(|_| !remote);
         let sleep_dot = match sleep_words.is_none() && !remote && super::sleep::running(cx) {
             true => super::karaoke::Dot::On,
             false => super::karaoke::Dot::Off,
@@ -1010,7 +1014,7 @@ impl Render for PlayerBar {
             )
             .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
         };
-        let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        let (back, forward) = (skips.then(|| skip(true, cx)), skips.then(|| skip(false, cx)));
         let prev = hint(
             "prev",
             t("player.previous"),

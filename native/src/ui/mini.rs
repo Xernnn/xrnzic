@@ -553,6 +553,7 @@ impl MiniPlayer {
             SliderEvent::Release(v) => {
                 this.seeking = false;
                 let to = v.start() as f64 * this.models.playback.read(cx).duration;
+                super::listening::jumped(&this.models.playback, to, cx);
                 this.models.playback.update(cx, |p, _| {
                     p.position = to;
                     p.position_at = Instant::now();

@@ -965,7 +965,7 @@ impl Render for Chrome {
         let (position, duration) = (pb.position / speed, pb.duration / speed);
         let pct = if duration > 0. { (position / duration).clamp(0., 1.) as f32 } else { 0. };
         let (playing, volume, live) = (pb.playing, pb.volume, pb.live);
-        let episode = super::episode::playing(pb);
+        let skips = super::listening::skips(pb, cx);
         let speed_chip = super::episode::speed_here(pb, cx);
         let can_seek = pb.duration > 0. && !live;
         let song = now.as_ref().map(|s| {
@@ -1110,6 +1110,8 @@ impl Render for Chrome {
             div().h(px(16.)).flex().items_center().justify_center().child(live_badge(cx, cinema))
         } else {
             let held = self.bar.read(cx).seek_row.read(cx).seeking;
+            // An hour's digits wrapped onto a second line.
+            let slot = if duration >= 3600. { 60. } else { 44. };
             div()
                 .flex()
                 .items_center()
@@ -1119,7 +1121,7 @@ impl Render for Chrome {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted)
                 // Fixed slots for the times, or the row twitches as they tick (#463).
-                .child(div().w(px(44.)).flex_none().text_right().child(clock(position)))
+                .child(div().w(px(slot)).flex_none().text_right().child(clock(position)))
                 .child(if crate::theme::extra(cx).material {
                     AnyView::from(self.wave.clone())
                         .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
@@ -1127,7 +1129,7 @@ impl Render for Chrome {
                 } else {
                     range("theater-seek", &self.seek, !can_seek, held, cx).into_any_element()
                 })
-                .child(div().w(px(44.)).flex_none().child(clock(duration)))
+                .child(div().w(px(slot)).flex_none().child(clock(duration)))
         };
 
         let st = self.state.clone();
@@ -1214,7 +1216,7 @@ impl Render for Chrome {
                 }))
                 .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
         };
-        let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        let (back, forward) = (skips.then(|| skip(true, cx)), skips.then(|| skip(false, cx)));
         // Material You's play button squares off while playing (`button[data-theater-play]`).
         let m3_playing = motion::follow(
             "theater-shape",
