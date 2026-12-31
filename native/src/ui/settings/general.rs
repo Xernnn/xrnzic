@@ -354,6 +354,7 @@ impl Settings {
     fn set_language(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.state.db.set_setting("locale", id);
         self.state.it.set_locale(id);
+        limusic_core::views::language_changed();
         i18n::init(Some(id));
         crate::tray::relabel();
         #[cfg(windows)]
