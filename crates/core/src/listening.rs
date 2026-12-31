@@ -18,11 +18,14 @@ use crate::state::AppState;
 pub const SONG_SKIPS: &str = "xrnzic_song_skips";
 /// Even voices in episodes: off until switched on.
 pub const VOICES: &str = "xrnzic_even_voices";
-/// Told to the window when something went on from its place: `{ "id": "…", "secs": 754.0 }`.
+/// Told to the window when something went on from its place: `{ "id": "…", "secs": 754.0 }`, with
+/// `"from": 300.0` when it stood there and another device had gone on with it.
 pub const WENT_ON: &str = "xrnzic-went-on";
 
 const SPEED: &str = "xrnzic_episode_speed";
 const PLACES: &str = "xrnzic_places";
+/// The last place written here, as `{ "id": "…", "at_ms": 0 }`: a newer one is another device's.
+const MINE: &str = "xrnzic_place_mine";
 
 const LONG: f64 = 20. * 60.;
 const BEGUN: f64 = 30.;
@@ -31,6 +34,8 @@ const WRITE_EVERY: Duration = Duration::from_secs(10);
 /// A place this old, or a pause this long, goes on a little earlier.
 const COLD_SECS: i64 = 60;
 const BACK_SECS: u32 = 5;
+/// Nearer than this, what another device heard meanwhile is not worth a jump.
+const APART: f64 = 60.;
 
 /// Where something stopped. `s` 0: heard to its end.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,6 +78,44 @@ struct Now {
     at: f64,
     length: f64,
     written: Instant,
+    /// Heard, or moved by hand, since it was last written. What only waited has nothing to say.
+    heard: bool,
+    /// Paused since it was last heard.
+    rests: bool,
+    /// Playing again, and nothing written since: another device's place may still come in.
+    back: bool,
+}
+
+impl Now {
+    /// mpv is at `pos`. Where to go on instead, when another device went on with it meanwhile.
+    fn tick(&mut self, db: &Db, pos: f64, paused: bool) -> Option<f64> {
+        let moved = (pos - self.at).abs();
+        self.at = pos;
+        if paused {
+            // The step back after a minute's pause is ours, anything further the listener's.
+            if moved > f64::from(BACK_SECS) + 1. {
+                (self.heard, self.rests) = (true, false);
+            }
+            return None;
+        }
+        self.heard = true;
+        let rested = std::mem::take(&mut self.rests);
+        if rested {
+            (self.back, self.written) = (true, Instant::now());
+        }
+        let due = self.written.elapsed() >= WRITE_EVERY;
+        if !self.long || !(rested || due) {
+            return None;
+        }
+        let there = if self.back { elsewhere(db, &self.id, pos) } else { None };
+        if there.is_some() {
+            (self.heard, self.back, self.written) = (false, false, Instant::now());
+        } else if due {
+            self.back = false;
+            write(db, self);
+        }
+        there
+    }
 }
 
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
@@ -81,6 +124,8 @@ static EPISODE: AtomicBool = AtomicBool::new(false);
 static SONGS: Mutex<Option<(f64, i32, Reverb)>> = Mutex::new(None);
 /// Counts the pauses, so the wait after one knows whether it is still the same one.
 static PAUSES: AtomicU64 = AtomicU64::new(0);
+/// The next to play stood where the app was closed: another device may have gone on with it.
+static RESTORED: AtomicBool = AtomicBool::new(false);
 
 pub fn places(db: &Db) -> Places {
     read(db.get_setting(PLACES).as_deref())
@@ -109,8 +154,13 @@ pub(crate) fn put(db: &Db, new: &Places) {
 /// Writes down where `now` is. Whether that says anything new.
 fn write(db: &Db, now: &mut Now) -> bool {
     now.written = Instant::now();
+    // Not heard since: another device may have gone on with it, and its place stands.
+    if !std::mem::take(&mut now.heard) {
+        return false;
+    }
     let Some(s) = place(now.at, now.length).filter(|_| now.long) else { return false };
     let here = Place { at_ms: now_secs() * 1000, s, of: now.length as u32 };
+    mine(db, &now.id, here.at_ms);
     let was = places(db).get(&now.id).copied();
     // Heard to its end with nothing written: nothing to take back either.
     if was.map_or(s == 0, |w| w.s == s) {
@@ -132,6 +182,23 @@ fn go_on(db: &Db, id: &str) -> Option<f64> {
     start(p.s, now_secs() - p.at_ms / 1000).map(f64::from)
 }
 
+fn mine(db: &Db, id: &str, at_ms: i64) {
+    db.set_setting(MINE, &serde_json::json!({ "id": id, "at_ms": at_ms }).to_string());
+}
+
+/// Where another device went on with `id` to, since this one stopped it `at` seconds in. Answered
+/// once: going back from there stays there.
+fn elsewhere(db: &Db, id: &str, at: f64) -> Option<f64> {
+    let last: serde_json::Value = serde_json::from_str(&db.get_setting(MINE)?).ok()?;
+    let there = places(db).get(id)?.at_ms;
+    if last["id"] != id || there <= last["at_ms"].as_i64()? {
+        return None;
+    }
+    let to = go_on(db, id).filter(|to| (to - at).abs() >= APART)?;
+    mine(db, id, now_secs() * 1000);
+    Some(to)
+}
+
 /// `item` is about to be loaded: the sound for what it is. Answers where it goes on, if it does.
 pub(crate) async fn starting(
     st: &AppState,
@@ -151,41 +218,60 @@ pub(crate) async fn starting(
 
 /// The start of a load: `asked` when something else said where, else the `place`.
 pub(crate) fn from(st: &AppState, id: &str, asked: Option<f64>, place: Option<f64>) -> Option<f64> {
+    // Asked by nobody but the last run, which wrote down where it closed.
+    let closed = asked.filter(|at| place.is_some() && closed_at(&st.db) == Some(*at));
+    RESTORED.store(closed.is_some(), Ordering::SeqCst);
+    if let Some((at, secs)) = closed.and_then(|at| Some((at, elsewhere(&st.db, id, at)?))) {
+        went_on(st, id, secs, Some(at));
+        return Some(secs);
+    }
     if let (None, Some(secs)) = (asked, place) {
-        let _ = st.app.emit(WENT_ON, serde_json::json!({ "id": id, "secs": secs }));
+        went_on(st, id, secs, None);
     }
     asked.or(place)
+}
+
+fn closed_at(db: &Db) -> Option<f64> {
+    db.get_setting("queue_position")?.parse().ok()
+}
+
+fn went_on(st: &AppState, id: &str, secs: f64, from: Option<f64>) {
+    let _ = st.app.emit(WENT_ON, serde_json::json!({ "id": id, "secs": secs, "from": from }));
 }
 
 /// Every position mpv reports while something plays.
 pub async fn tick(st: &AppState, pos: f64) {
     let Some(p) = st.playing_now().filter(|p| !p.fading) else { return };
     let long = !p.live && is_long(p.episode, p.length);
-    let new = {
-        let mut now = NOW.lock().unwrap();
-        match now.as_mut().filter(|n| n.id == p.id) {
-            Some(n) => {
-                (n.long, n.at, n.length) = (long, pos, p.length);
-                if !p.paused && n.written.elapsed() >= WRITE_EVERY {
-                    write(&st.db, n);
-                }
-                false
+    let there = NOW.lock().unwrap().as_mut().filter(|n| n.id == p.id).map(|n| {
+        (n.long, n.length) = (long, p.length);
+        n.tick(&st.db, pos, p.paused)
+    });
+    if let Some(there) = there {
+        if let Some(secs) = there {
+            if !st.lt.in_room().await && st.user_seek(secs).await.is_ok() {
+                went_on(st, &p.id, secs, Some(pos));
             }
-            None => true,
         }
-    };
-    if !new {
         return;
     }
     leave(&st.db);
-    let written = Instant::now();
-    *NOW.lock().unwrap() = Some(Now { id: p.id.clone(), long, at: pos, length: p.length, written });
+    *NOW.lock().unwrap() = Some(Now {
+        id: p.id.clone(),
+        long,
+        at: pos,
+        length: p.length,
+        written: Instant::now(),
+        heard: false,
+        rests: false,
+        back: RESTORED.swap(false, Ordering::SeqCst),
+    });
     // The next in the queue came in by itself, with nobody to ask `starting`.
     sound_for(st, p.episode && !p.live).await;
     if long && pos < 1. && !st.lt.in_room().await {
         if let Some(secs) = go_on(&st.db, &p.id) {
             if st.user_seek(secs).await.is_ok() {
-                let _ = st.app.emit(WENT_ON, serde_json::json!({ "id": p.id, "secs": secs }));
+                went_on(st, &p.id, secs, None);
             }
         }
     }
@@ -196,6 +282,7 @@ pub(crate) fn paused(st: &AppState) {
     let long = {
         let mut now = NOW.lock().unwrap();
         let Some(now) = now.as_mut().filter(|n| n.long) else { return };
+        now.rests = true;
         if write(&st.db, now) {
             crate::devicelink::xrnzic::changed();
         }
@@ -207,7 +294,8 @@ pub(crate) fn paused(st: &AppState) {
         tokio::time::sleep(Duration::from_secs(COLD_SECS as u64)).await;
         let still = PAUSES.load(Ordering::SeqCst) == pause
             && st.playing_now().is_some_and(|p| p.paused && p.id == long);
-        if still && !st.lt.in_room().await {
+        // Another device plays now, and a seek would go to that one.
+        if still && !st.showing_remote() && !st.lt.in_room().await {
             let to = (st.current_position() - f64::from(BACK_SECS)).max(0.);
             let _ = st.user_seek(to).await;
         }
@@ -288,7 +376,16 @@ mod tests {
     }
 
     fn now(at: f64) -> Now {
-        Now { id: "aaaaaaaaaa1".into(), long: true, at, length: 3600., written: Instant::now() }
+        Now {
+            id: "aaaaaaaaaa1".into(),
+            long: true,
+            at,
+            length: 3600.,
+            written: Instant::now(),
+            heard: true,
+            rests: false,
+            back: false,
+        }
     }
 
     #[test]
@@ -321,6 +418,75 @@ mod tests {
         assert_eq!(go_on(&d, "aaaaaaaaaa1"), Some(754.));
         assert!(write(&d, &mut now(3590.)));
         assert_eq!(go_on(&d, "aaaaaaaaaa1"), None);
+    }
+
+    /// The phone went on with it to `s`, `after` seconds from now.
+    fn elsewhere_to(d: &Db, s: u32, after: i64) {
+        let there = Place { at_ms: (now_secs() + after) * 1000, s, of: 3600 };
+        put(d, &Places::from([("aaaaaaaaaa1".into(), there)]));
+    }
+
+    /// Paused here at 20:00, gone on with on the phone to 45:00: a song played here next, or the
+    /// app closed, wrote the 20:00 over it, and every device then went back to that.
+    #[test]
+    fn what_only_waited_here_leaves_another_devices_place_alone() {
+        let d = db();
+        let mut here = now(1200.);
+        assert!(write(&d, &mut here), "paused");
+        elsewhere_to(&d, 2700, 1);
+        assert!(!write(&d, &mut here), "left for a song, or closed");
+        assert_eq!(places(&d)["aaaaaaaaaa1"].s, 2700);
+    }
+
+    #[test]
+    fn playing_on_it_goes_to_where_another_device_got() {
+        let d = db();
+        let mut here = now(1200.);
+        write(&d, &mut here);
+        here.rests = true;
+        assert_eq!(here.tick(&d, 1195., true), None, "the step back while it waits");
+        elsewhere_to(&d, 2700, 1);
+        assert_eq!(here.tick(&d, 1195.2, false), Some(2700.));
+        // Back to where it was here, if that is wanted: and there it stays.
+        assert_eq!(here.tick(&d, 1195., false), None);
+        here.written = Instant::now().checked_sub(WRITE_EVERY).unwrap();
+        assert_eq!(here.tick(&d, 1205., false), None);
+        assert_eq!(places(&d)["aaaaaaaaaa1"].s, 1205);
+    }
+
+    /// The laptop was just woken: the other device's place comes a moment after Play.
+    #[test]
+    fn a_place_that_comes_just_after_play_counts_too() {
+        let d = db();
+        let mut here = now(1200.);
+        write(&d, &mut here);
+        here.rests = true;
+        assert_eq!(here.tick(&d, 1200., false), None);
+        elsewhere_to(&d, 2700, 1);
+        assert_eq!(here.tick(&d, 1204., false), None, "not looked for at every tick");
+        here.written = Instant::now().checked_sub(WRITE_EVERY).unwrap();
+        assert_eq!(here.tick(&d, 1210., false), Some(2700.));
+    }
+
+    #[test]
+    fn it_stays_where_the_listener_put_it() {
+        // Moved by hand while paused.
+        let d = db();
+        let mut here = now(1200.);
+        write(&d, &mut here);
+        here.rests = true;
+        elsewhere_to(&d, 2700, 1);
+        assert_eq!(here.tick(&d, 600., true), None);
+        assert_eq!(here.tick(&d, 600.2, false), None);
+        // Only a little further on the other one, heard to its end there, or left there before.
+        for (s, after) in [(1230, 1), (0, 1), (2700, -5)] {
+            let d = db();
+            let mut here = now(1200.);
+            write(&d, &mut here);
+            here.rests = true;
+            elsewhere_to(&d, s, after);
+            assert_eq!(here.tick(&d, 1200., false), None, "{s} {after}");
+        }
     }
 
     #[test]

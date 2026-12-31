@@ -122,6 +122,11 @@ pub fn of(st: &Arc<AppState>, song: &SongItem) -> Option<Count> {
     count
 }
 
+/// The app speaks another language from now on.
+pub fn language_changed() {
+    board(Board::forget);
+}
+
 /// The count YouTube sent with `song`: an album has its videos' plays too, only an episode has views.
 fn sent(song: &SongItem) -> Option<Count> {
     let figure = song.play_count.clone()?;
@@ -144,6 +149,12 @@ impl Board {
         };
         let keep = if count.is_none() { NONE_SECS } else { FRESH_SECS };
         (count.clone(), (0..keep).contains(&(now - at)))
+    }
+
+    /// Another language: the counts are written another way there, and are read or asked for again.
+    fn forget(&mut self) {
+        let (working, telling, rest_until) = (self.working, self.telling, self.rest_until);
+        *self = Board { working, telling, rest_until, ..Default::default() };
     }
 
     /// Puts `song` in line. False when it already is.
@@ -587,6 +598,18 @@ mod tests {
         assert!(countable(&song("dQw4w9WgXcQ")));
         assert!(!countable(&song("")));
         assert!(!countable(&SongItem { is_upload: true, ..song("dQw4w9WgXcQ") }));
+    }
+
+    /// They were shown on, and written down as the new language's, for a week.
+    #[test]
+    fn another_language_starts_over() {
+        let mut b = Board { working: true, ..Default::default() };
+        b.learn("a", views("1.8B"), 0);
+        b.want(&song("b"));
+        b.forget();
+        assert_eq!(b.look("a", 0), (None, false));
+        assert!(b.known.is_none(), "the file is read again");
+        assert!(b.want(&song("b")) && b.working);
     }
 
     #[test]

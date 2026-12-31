@@ -183,7 +183,10 @@ pub(super) fn on_event(name: &str, v: &serde_json::Value, cx: &mut App) {
     // As the bar tells it, at the chosen speed.
     let speed = cx.global::<nav::Ui>().playback.read(cx).speed.max(0.01);
     let said = tf("listening.went_on", &[("time", &clock(secs / speed))]);
-    offer(said, t("listening.start_over"), id.to_owned(), 0., cx);
+    let from = v["from"].as_f64();
+    let back = |at: f64| tf("listening.back", &[("time", &clock(at / speed))]);
+    let label = from.map_or_else(|| t("listening.start_over"), back);
+    offer(said, label, id.to_owned(), from.unwrap_or(0.), cx);
 }
 
 #[cfg(test)]
