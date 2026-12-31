@@ -663,6 +663,9 @@ impl Render for Stage {
                         d.child(dot()).child(selectable("theater-year", y).flex_none())
                     })
                 })
+                .when_some(super::views::said(s, cx), |d, n| {
+                    d.child(dot()).child(div().flex_none().child(n))
+                })
         });
         let info = div()
             .relative()

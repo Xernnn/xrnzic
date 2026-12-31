@@ -1323,8 +1323,8 @@ impl FolderPage {
         };
         let song = cards::as_song(item);
         let (page, id) = (cx.entity().downgrade(), song.video_id.clone());
-        let opts =
-            RowOpts { active: self.now.as_deref() == Some(id.as_str()), ..Default::default() };
+        let active = self.now.as_deref() == Some(id.as_str());
+        let opts = RowOpts { active, plays: true, ..Default::default() };
         let row = tracks::track_row(
             SharedString::from(format!("folder-song-{i}")),
             &song,

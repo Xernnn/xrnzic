@@ -572,6 +572,9 @@ impl NowPlaying {
                 d.child(dot()).child(album).when_some(year, |d, y| {
                     d.child(dot()).child(selectable("np-year", y).flex_none())
                 })
+            })
+            .when_some(super::views::said(song, cx), |d, n| {
+                d.child(dot()).child(div().flex_none().child(n))
             });
 
         // A like pops the heart, as the bar's does (D28).

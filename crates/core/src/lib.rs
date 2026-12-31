@@ -61,6 +61,7 @@ pub mod stats;
 pub mod steps;
 pub mod v8thread;
 pub mod videoproxy;
+pub mod views;
 pub mod watchtime;
 pub mod writes;
 pub mod ytlink;

@@ -670,6 +670,8 @@ pub(super) fn row_face_with(
         (a, _) if !opts.compact => a.to_owned(),
         (a, d) => format!("{a} · {d}"),
     };
+    // The queue has no column for it. A long name is cut short before the figure is.
+    let queued = opts.queue.then(|| super::views::said(song, cx)).flatten();
     // A fixed slot, `min-w-[5ch]`, so the ⋯ stays in its column whatever the digits (#463).
     let length = (!opts.compact && !duration.is_empty()).then(|| {
         div()
@@ -682,8 +684,8 @@ pub(super) fn row_face_with(
             .child(duration)
     });
     // Next to the length, or, on a wide row that is mostly empty between them, a column of its own.
-    let plays = song.play_count.as_deref().filter(|_| opts.plays && !opts.compact);
-    let plays = plays.filter(|_| opts.columns.is_none()).map(|n| {
+    let plays = opts.plays && !opts.compact && opts.columns.is_none();
+    let plays = plays.then(|| super::views::said(song, cx)).flatten().map(|n| {
         div()
             .map(|d| if opts.wide { d.flex_1().flex_shrink_0() } else { d.flex_none() })
             .flex()
@@ -691,7 +693,7 @@ pub(super) fn row_face_with(
             .justify_center()
             .text_xs()
             .text_color(muted)
-            .child(div().truncate().child(tf("library.play_count", &[("count", n)])))
+            .child(div().truncate().child(n))
     });
     let dots = div().flex_none().size_8().flex().items_center().justify_center().child(if table {
         icon("MoreHorizontalIcon").size(px(16.)).text_color(muted.blend(fg.opacity(t)))
@@ -763,7 +765,9 @@ pub(super) fn row_face_with(
                 .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
                 .map(|d| match table {
                     true => d.child(artist_links(id, song, live, fg)),
-                    false => d.child(div().min_w_0().truncate().child(second)),
+                    false => d
+                        .child(div().min_w_0().truncate().child(second))
+                        .children(queued.map(|n| div().flex_none().child(format!("· {n}")))),
                 }),
         );
     let radius = if theme::extra(cx).material { 14. } else { f32::from(theme::radius_lg()) };
@@ -1074,7 +1078,9 @@ fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec
                         .when(i > 0, |d| d.ml(px(-6.)))
                 }))
                 .into_any_element(),
-            Col::Plays => text(col, song.play_count.clone().unwrap_or_default()).into_any_element(),
+            Col::Plays => {
+                text(col, super::views::of(song, cx).unwrap_or_default()).into_any_element()
+            }
             Col::Mine => {
                 text(col, c.mine.filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
                     .into_any_element()

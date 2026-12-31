@@ -17,6 +17,7 @@ its own, following Limusic's releases. The phone app is
   they stopped (on the phone too), episodes have a speed of their own, and Even voices brings a quiet guest
   up to a loud host.
 - **Chapters** on the seek bar and by name in the player, from the uploader's own list of times.
+- **Counts**: how often a song, video or episode was played, in every list and in the player.
 - **Skipping** the talk, credits and adverts in music videos.
 - **What song is that?** Named from the microphone, or from what this computer is playing. Only a
   fingerprint of the sound is sent.
@@ -88,6 +89,8 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
   `native/src/ui/listening.rs` the skips in songs, the way back and the chapter's name. Rules in
   `docs/xrnzic/listening.md`. The chapters on the seek bar are Limusic's own, taken ahead of its release
   (`e39a4f7a`).
+- Counts: `crates/innertube/src/views.rs` asks, `crates/core/src/views.rs` keeps, `native/src/ui/views.rs`
+  shows. Rules in `docs/xrnzic/views.md`.
 - Naming a song that plays: `crates/core/src/recognise.rs` and `recognise/`, `native/src/ui/recognise.rs`.
   Rules in `docs/xrnzic/recognising.md`.
 - The type: `native/src/our_font.rs`, with its files in `native/assets/fonts` (never through `fonts.py`:

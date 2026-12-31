@@ -74,6 +74,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("listening.start_over", "Start over"),
     ("listening.jumped", "Jumped to {time}"),
     ("listening.back", "Back to {time}"),
+    ("views.count", "{count} views"),
     ("downloads.title", "Downloads"),
     ("downloads.keep", "Download"),
     ("downloads.kept", "Downloaded"),

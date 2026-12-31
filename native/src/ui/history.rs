@@ -318,6 +318,7 @@ impl HistoryPage {
                 song,
                 RowOpts {
                     active: self.now.as_deref() == Some(song.video_id.as_str()),
+                    plays: true,
                     ..Default::default()
                 },
                 tracks::From::List,

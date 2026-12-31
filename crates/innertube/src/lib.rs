@@ -15,6 +15,7 @@ pub mod rustypipe_fallback;
 #[cfg(test)]
 mod test_server;
 pub mod transport;
+pub mod views;
 
 pub use ailist::{Ai, AiFile, AiList};
 pub use blocklist::BlockList;

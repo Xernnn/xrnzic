@@ -82,6 +82,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod views;
 mod wave;
 mod widgets;
 mod zoom;
@@ -309,6 +310,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     devices::on_event(&name, &v, cx);
                     linked::on_event(&name, &v, cx);
                     listening::on_event(&name, &v, cx);
+                    views::on_event(&name, cx);
                     foryou::on_event(&name, &v, cx);
                     downloads::on_event(&name, &v, cx);
                     sleep::on_event(&name, &v, cx);
