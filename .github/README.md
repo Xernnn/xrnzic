@@ -13,6 +13,9 @@ its own, following Limusic's releases. The phone app is
   playlists. YouTube's charts and Quick picks are off Home until Edit Home shows them.
 - **Downloads**: songs, albums and playlists kept here play with no network, and a kept playlist follows
   the real one.
+- **Listening**: a few seconds back or forward in songs and podcasts, episodes and long mixes go on where
+  they stopped (on the phone too), episodes have a speed of their own, and Even voices brings a quiet guest
+  up to a loud host.
 - **Skipping** the talk, credits and adverts in music videos.
 - **What song is that?** Named from the microphone, or from what this computer is playing. Only a
   fingerprint of the sound is sent.
@@ -80,6 +83,8 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
   `docs/xrnzic/downloads.md`.
 - Skipping the parts that aren't music: `crates/core/src/skipping.rs`, from
   [SponsorBlock](https://sponsor.ajay.app)'s data. Rules in `docs/xrnzic/skipping.md`.
+- Listening: `crates/core/src/listening.rs` keeps the places, `crates/player/src/voices.rs` is Even voices,
+  `native/src/ui/listening.rs` the skips in songs and the way back. Rules in `docs/xrnzic/listening.md`.
 - Naming a song that plays: `crates/core/src/recognise.rs` and `recognise/`, `native/src/ui/recognise.rs`.
   Rules in `docs/xrnzic/recognising.md`.
 - The type: `native/src/our_font.rs`, with its files in `native/assets/fonts` (never through `fonts.py`:
