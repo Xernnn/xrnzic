@@ -37,6 +37,7 @@ pub mod lastfm;
 pub mod limusic;
 pub mod listenbrainz;
 mod listened;
+pub mod listening;
 pub mod listentogether;
 pub mod local;
 pub mod lyrics;

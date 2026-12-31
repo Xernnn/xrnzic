@@ -12,8 +12,8 @@ use tokio::sync::Notify;
 
 use super::super::{now_ms, LinkSession};
 use crate::db::Db;
-use crate::foryou;
 use crate::state::AppState;
+use crate::{foryou, listening};
 
 pub mod wire;
 use wire::{bare, Hiding, Shared, Taste};
@@ -119,7 +119,8 @@ fn cards(db: &Db) -> Vec<Value> {
 fn held(db: &Db, mixes: Option<wire::Mixes>) -> Shared {
     let ids = foryou::taste(db).iter().filter_map(|id| bare(id).map(str::to_owned)).collect();
     let taste = Taste { at_ms: changed_at(db, TASTE_AT, &[foryou::TASTE_KEY]), ids };
-    Shared { taste, hiding: hiding(db), skips: foryou::skips(db), mixes }
+    let (skips, places) = (foryou::skips(db), listening::places(db));
+    Shared { taste, hiding: hiding(db), skips, places, mixes }
 }
 
 fn keep_taste(db: &Db, new: &Taste) {
@@ -160,6 +161,12 @@ fn keep(db: &Db, old: &Shared, new: &Shared) -> (bool, bool) {
         new.skips.iter().filter(|(id, n)| old.skips.get(*id) != Some(n)).collect();
     if !more.is_empty() {
         foryou::more_skips(db, &more);
+    }
+    let newer = |(id, p): &(&String, &listening::Place)| old.places.get(*id) != Some(*p);
+    let places: listening::Places =
+        new.places.iter().filter(newer).map(|(id, p)| (id.clone(), *p)).collect();
+    if !places.is_empty() {
+        listening::put(db, &places);
     }
     (taste, hiding)
 }

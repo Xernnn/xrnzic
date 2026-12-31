@@ -3125,6 +3125,15 @@ impl AppState {
                 }
             }
         };
+        let length = parse_duration_ms(data.duration.as_deref().or(item.duration.as_deref()));
+        let place = crate::listening::starting(
+            self,
+            &item,
+            data.is_episode,
+            length as f64 / 1000.,
+            data.live,
+        )
+        .await;
         // Held across the load, as `enqueue_lookahead` holds it for its enqueue and record.
         let load_guard = self.reload_mutex.lock().await;
         if self.generation.load(Ordering::SeqCst) != gen {
@@ -3142,6 +3151,7 @@ impl AppState {
             .take()
             .filter(|(vid, _)| *vid == item.video_id)
             .map(|(_, pos)| pos);
+        let seek = crate::listening::from(self, &item.video_id, seek, place);
         let stream_url = mpv_stream_url(&data);
         let dur_secs = parse_duration_ms(item.duration.as_deref()) / 1000;
         let req = karaoke_prepare_request(
@@ -4537,7 +4547,9 @@ impl AppState {
         if self.lt.in_room().await && speed != 1.0 {
             return Err("Tempo cannot be changed during shared listening".into());
         }
-        self.apply_playback_params(speed, semitones, reverb).await
+        self.apply_playback_params(speed, semitones, reverb).await?;
+        crate::listening::speed_set(&self.db, speed);
+        Ok(())
     }
 
     // Caller holds playback_effects through the update and notification so two windows cannot
@@ -5068,6 +5080,7 @@ impl AppState {
         self.record_position(pos);
         self.hear(pos);
         crate::skipping::tick(self, pos).await;
+        crate::listening::tick(self, pos).await;
         let playing = self.is_playing.load(Ordering::Relaxed);
         let due = self.watch.lock().unwrap().tick(
             pos,
@@ -5722,6 +5735,7 @@ impl AppState {
     pub fn flush_position(&self) {
         let pos = f64::from_bits(self.latest_position.load(Ordering::SeqCst));
         self.db.set_setting("queue_position", &pos.to_string());
+        crate::listening::paused(self);
         self.save_listen(&mut self.listen.lock().unwrap());
         let due = self.watch.lock().unwrap().pause(std::time::Instant::now(), self.player.volume());
         self.send_watchtime(due);
@@ -6159,7 +6173,9 @@ impl AppState {
     /// way (spawned: callers don't wait on a resolve).
     pub async fn apply_crossfade(self: &Arc<Self>) -> bool {
         let _turn = self.crossfade_apply.lock().await;
-        let held = self.crossfade_hold.load(Ordering::SeqCst) || self.lt.in_room().await;
+        let held = self.crossfade_hold.load(Ordering::SeqCst)
+            || crate::listening::holds_fade()
+            || self.lt.in_room().await;
         let secs = if held { None } else { saved_crossfade(&self.db) };
         // On a flip, the next track was primed (or refused) for the other mode. Turning it off
         // drops the idle deck's preload while `lookahead_loaded` still names that track, so at
@@ -6237,11 +6253,14 @@ impl AppState {
             return None;
         }
         let q = self.queue.try_lock().ok()?;
-        let id = q.items.get(q.current)?.video_id.clone();
+        let item = q.items.get(q.current)?;
         Some(crate::skipping::Playing {
-            id,
+            id: item.video_id.clone(),
             length: q.duration,
             fading: self.player.is_crossfading(),
+            episode: item.is_episode,
+            live: q.live,
+            paused: !self.is_playing.load(Ordering::Relaxed),
         })
     }
 
