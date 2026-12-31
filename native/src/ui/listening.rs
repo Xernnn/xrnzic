@@ -4,10 +4,15 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Entity};
+use gpui::{div, prelude::*, px, Anchor, App, Context, Entity, Global, Window};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::ActiveTheme as _;
+use limusic_core::chapters::Chapter;
 use limusic_core::listening;
 
-use super::{engine, nav, toast};
+use super::widgets::{button, clock, ghost};
+use super::{chapters, engine, nav, toast};
 use crate::i18n::{t, tf};
 use crate::model::Playback;
 
@@ -48,7 +53,9 @@ pub(super) fn jumped(playback: &Entity<Playback>, to: f64, cx: &mut App) {
         Some(from)
     });
     if let Some(from) = from {
-        let clock = |s: f64| super::widgets::clock(s);
+        // As the bar tells it, at the chosen speed.
+        let speed = pb.speed.max(0.01);
+        let clock = |s: f64| clock(s / speed);
         let said = tf("listening.jumped", &[("time", &clock(to))]);
         offer(said, tf("listening.back", &[("time", &clock(from))]), id, from, cx);
     }
@@ -63,17 +70,97 @@ fn offer(said: String, label: String, id: String, to: f64, cx: &mut App) {
         if playback.read(cx).now.as_ref().is_none_or(|s| s.video_id != id) {
             return;
         }
-        playback.update(cx, |p, cx| {
-            p.position = to;
-            p.position_at = Instant::now();
-            cx.notify();
-        });
-        engine(&nav::state(cx), move |st| {
-            Box::pin(async move {
-                let _ = st.user_seek(to).await;
-            })
-        });
+        seek(&playback, to, cx);
     });
+}
+
+fn seek(playback: &Entity<Playback>, to: f64, cx: &mut App) {
+    playback.update(cx, |p, cx| {
+        p.position = to;
+        p.position_at = Instant::now();
+        cx.notify();
+    });
+    engine(&nav::state(cx), move |st| {
+        Box::pin(async move {
+            let _ = st.user_seek(to).await;
+        })
+    });
+}
+
+/// The chapter being played, under the names in the player: a click lists them all.
+struct Playing {
+    playback: Entity<Playback>,
+    /// The song, and the chapter it is in.
+    at: Option<(String, usize)>,
+}
+
+struct Line(Entity<Playing>);
+impl Global for Line {}
+
+pub(super) fn init(playback: &Entity<Playback>, cx: &mut App) {
+    let line = cx.new(|cx| {
+        cx.observe(playback, |this: &mut Playing, _, cx| this.follow(cx)).detach();
+        chapters::observe(cx, |this: &mut Playing, cx| this.follow(cx));
+        Playing { playback: playback.clone(), at: None }
+    });
+    cx.set_global(Line(line));
+}
+
+pub(super) fn chapter(cx: &App) -> gpui::AnyElement {
+    cx.global::<Line>().0.clone().into_any_element()
+}
+
+/// Which chapter `secs` is in. The first starts at 0:00.
+fn within(list: &[Chapter], secs: f64) -> Option<usize> {
+    list.iter().rposition(|c| secs >= c.at)
+}
+
+impl Playing {
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let pb = self.playback.read(cx);
+        let at = chapters::now(cx).and_then(|(list, _)| {
+            Some((pb.now.as_ref()?.video_id.clone(), within(&list, pb.song_secs())?))
+        });
+        if at != self.at {
+            self.at = at;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for Playing {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = chapters::now(cx).zip(self.at.as_ref().map(|(_, i)| *i));
+        let Some(((list, _), at)) = now.filter(|((list, _), at)| *at < list.len()) else {
+            return div();
+        };
+        let title = list[at].title.clone();
+        let (muted, playback) = (cx.theme().muted_foreground, self.playback.clone());
+        // Its text in line with the names over it, the button's padding hanging out.
+        div().mt_0p5().mx(px(-8.)).min_w_0().flex().child(
+            button("np-chapter")
+                .custom(ghost(muted, cx))
+                .h(px(28.))
+                .px_2()
+                .max_w_full()
+                .child(div().min_w_0().truncate().text_sm().child(title))
+                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
+                    let speed = playback.read(cx).speed.max(0.01);
+                    let mut menu = menu.max_h(px(360.)).max_w(px(420.)).scrollable(true);
+                    for (i, c) in list.iter().enumerate() {
+                        let (playback, to) = (playback.clone(), c.at);
+                        let says = format!("{}  {}", clock(c.at / speed), c.title);
+                        menu = menu.item(PopupMenuItem::new(says).checked(i == at).on_click(
+                            move |_, _, cx| {
+                                jumped(&playback, to, cx);
+                                seek(&playback, to, cx);
+                            },
+                        ));
+                    }
+                    menu
+                }),
+        )
+    }
 }
 
 /// Whether `now`, the song that just started, leaves a notice about `about` with nothing to do.
@@ -93,13 +180,24 @@ pub(super) fn on_event(name: &str, v: &serde_json::Value, cx: &mut App) {
         return;
     }
     let (Some(secs), Some(id)) = (v["secs"].as_f64(), v["id"].as_str()) else { return };
-    let said = tf("listening.went_on", &[("time", &super::widgets::clock(secs))]);
+    // As the bar tells it, at the chosen speed.
+    let speed = cx.global::<nav::Ui>().playback.read(cx).speed.max(0.01);
+    let said = tf("listening.went_on", &[("time", &clock(secs / speed))]);
     offer(said, t("listening.start_over"), id.to_owned(), 0., cx);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::stale;
+    use super::{stale, within, Chapter};
+
+    #[test]
+    fn a_place_is_in_the_chapter_begun_last() {
+        let list: Vec<Chapter> =
+            [0., 60., 300.].map(|at| Chapter { at, title: String::new() }).into();
+        let at = |secs| within(&list, secs);
+        assert_eq!([at(0.), at(59.9), at(60.), at(9999.)], [Some(0), Some(0), Some(1), Some(2)]);
+        assert_eq!(within(&[], 5.), None);
+    }
 
     /// "Start over" about the episode before stood over the song that followed it.
     #[test]

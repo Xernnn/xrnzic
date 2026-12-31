@@ -680,7 +680,13 @@ impl Render for Stage {
                     .when(!columns, |d| d.text_center())
                     .child(selectable("theater-title", title)),
             )
-            .children(meta);
+            .children(meta)
+            .child(
+                div()
+                    .flex()
+                    .when(!columns, |d| d.justify_center())
+                    .child(super::listening::chapter(cx)),
+            );
 
         let pic_col = div()
             .flex_1()

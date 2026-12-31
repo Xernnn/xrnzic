@@ -20,9 +20,9 @@ pub struct Chapter {
 }
 
 /// The chapters of `video_id`, `secs` long, or `None` when YouTube could not be asked. One request for
-/// a long track of YouTube's, none otherwise.
+/// a track of YouTube's, none for a file.
 pub async fn of(state: &Arc<AppState>, video_id: &str, secs: f64) -> Option<Vec<Chapter>> {
-    if secs < LONG || crate::local::is_local_song(video_id) {
+    if crate::local::is_local_song(video_id) {
         return Some(Vec::new());
     }
     match state.it.description(state.clients.get("WEB")?, video_id).await {

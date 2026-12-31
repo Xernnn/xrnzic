@@ -183,6 +183,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     output::init(&state, cx);
     episode::init(&state, cx);
     chapters::init(&playback, cx);
+    listening::init(&playback, cx);
     equalizer::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);

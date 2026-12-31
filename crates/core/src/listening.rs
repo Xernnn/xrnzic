@@ -46,6 +46,12 @@ pub fn is_long(episode: bool, length: f64) -> bool {
     episode || length >= LONG
 }
 
+/// Whether the uploader may have marked chapters: anything of ten minutes, and an episode or a video
+/// from a minute on. A song's own audio track is described by its label, which marks none.
+pub fn may_have_chapters(video: bool, episode: bool, length: f64) -> bool {
+    length >= crate::chapters::LONG || (length >= 60. && (video || episode))
+}
+
 /// What to write down `at` seconds into something `length` long. `None`: nothing yet.
 fn place(at: f64, length: f64) -> Option<u32> {
     if length <= 0. || at < BEGUN {
@@ -350,6 +356,31 @@ mod tests {
         for (kept, want) in [("1.5", 1.5), ("9", 1.), ("0", 1.), ("fast", 1.)] {
             d.set_setting(SPEED, kept);
             assert_eq!(speed(&d), want, "{kept}");
+        }
+    }
+
+    #[test]
+    fn chapters_are_asked_for_and_read_as_on_the_phone() {
+        let sample = include_str!("../../../docs/xrnzic/chapters-sample.json");
+        let sample: serde_json::Value = serde_json::from_str(sample).unwrap();
+        for c in sample["asked"].as_array().unwrap() {
+            let length = c["length"].as_f64().unwrap();
+            let got = may_have_chapters(c["video"] == true, c["episode"] == true, length);
+            assert_eq!(got, c["ask"], "{c}");
+        }
+        for c in sample["read"].as_array().unwrap() {
+            let got =
+                crate::chapters::parse(c["text"].as_str().unwrap(), c["length"].as_f64().unwrap());
+            let got = got.iter().map(|c| (c.at, c.title.as_str())).collect::<Vec<_>>();
+            let want = c["chapters"].as_array().unwrap().iter();
+            let want = want.map(|c| (c["at"].as_f64().unwrap(), c["title"].as_str().unwrap()));
+            assert_eq!(got, want.collect::<Vec<_>>(), "{c}");
+        }
+        for c in sample["times"].as_array().unwrap() {
+            let text = c["text"].as_str().unwrap();
+            let got = crate::chapters::timecodes(text, c["length"].as_f64().unwrap());
+            let want = c["at"].as_array().unwrap().iter().map(|a| a.as_f64().unwrap());
+            assert!(got.iter().map(|(_, at)| *at).eq(want), "{c}: {got:?}");
         }
     }
 }

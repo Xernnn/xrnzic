@@ -40,6 +40,19 @@ device plays.
 A jump of a minute or more in something long, made by hand on the seek bar, offers the way back for
 a few seconds. Another jump meanwhile keeps the first place. The skips above don't count as jumps.
 
+## Chapters
+
+Only the uploader's own: the list of times in the description, which YouTube makes its chapters from.
+Never the ones YouTube works out by itself, and never one from a comment. `chapters-sample.json` holds
+both apps to how a list is read: at least three lines with a time, the first at 0:00, only going up.
+
+- Songs have them as podcasts do. The phone has every description already. The laptop asks for one from
+  ten minutes on, and for a video or an episode from one minute: a song's own audio track is described by
+  its label, which marks none.
+- The seek bar has a gap where each starts, unless they stand too close.
+- The one being played is named in the player, on the phone the one under the finger while seeking. A
+  click or a tap on it lists them all, to go to one. That counts as a jump.
+
 ## Voices
 
 For episodes only, both off until switched on, beside the speeds.

@@ -36,7 +36,7 @@ pub(super) fn init(playback: &Entity<Playback>, cx: &mut App) {
             };
             let secs = now.duration.as_deref().and_then(clock_secs).unwrap_or(0.);
             let id = now.video_id.clone();
-            if secs < core::LONG
+            if !limusic_core::listening::may_have_chapters(now.is_video, now.is_episode, secs)
                 || this.known.contains_key(&id)
                 || this.asking.as_ref() == Some(&id)
             {
@@ -58,8 +58,17 @@ pub(super) fn init(playback: &Entity<Playback>, cx: &mut App) {
     cx.set_global(Model(model));
 }
 
+/// Runs `f` when a list of chapters came in.
+pub(super) fn observe<V: 'static>(
+    cx: &mut gpui::Context<V>,
+    f: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+) {
+    let model = cx.global::<Model>().0.clone();
+    cx.observe(&model, move |this, _, cx| f(this, cx)).detach();
+}
+
 /// What plays, its chapters and its length.
-fn now(cx: &App) -> Option<(Rc<[Chapter]>, f64)> {
+pub(super) fn now(cx: &App) -> Option<(Rc<[Chapter]>, f64)> {
     let pb = cx.global::<nav::Ui>().playback.read(cx);
     let list = cx.global::<Model>().0.read(cx).known.get(&pb.now.as_ref()?.video_id)?;
     (!list.is_empty() && pb.duration > 0.).then(|| (list.clone(), pb.duration))

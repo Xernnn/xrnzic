@@ -647,6 +647,7 @@ impl NowPlaying {
                     .child(buttons),
             )
             .child(meta)
+            .child(super::listening::chapter(cx))
     }
 }
 
