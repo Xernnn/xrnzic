@@ -720,6 +720,7 @@ pub(crate) fn parse_episode_item(node: &Value) -> Option<SongItem> {
         // otherwise drop. Video mode still reads the player response, so video podcasts keep it.
         is_video: false,
         is_episode: true,
+        play_count: crate::views::episode_views(node).map(|v| crate::views::cut(&v).to_owned()),
         library: library_toggle(node),
         ..Default::default()
     })

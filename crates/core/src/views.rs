@@ -98,8 +98,8 @@ pub fn countable(song: &SongItem) -> bool {
 /// The count to show beside `song`, if it is known. If it isn't, or is old, it is asked for, and
 /// [`LEARNT`] follows. Cheap: every row drawn calls it.
 pub fn of(st: &Arc<AppState>, song: &SongItem) -> Option<Count> {
-    if let Some(figure) = &song.play_count {
-        return Some(Count { figure: figure.clone(), plays: !song.is_video && !song.is_episode });
+    if let Some(count) = sent(song) {
+        return Some(count);
     }
     if !countable(song) {
         return None;
@@ -120,6 +120,12 @@ pub fn of(st: &Arc<AppState>, song: &SongItem) -> Option<Count> {
         rt::spawn(async move { work(st).await });
     }
     count
+}
+
+/// The count YouTube sent with `song`: an album has its videos' plays too, only an episode has views.
+fn sent(song: &SongItem) -> Option<Count> {
+    let figure = song.play_count.clone()?;
+    Some(Count { figure, plays: !song.is_episode })
 }
 
 fn is_page(id: &str) -> bool {
@@ -423,6 +429,15 @@ mod tests {
             let (id, title) = (case["id"].as_str().unwrap(), case["title"].as_str().unwrap());
             assert_eq!(found(&plays, id, title).as_deref(), case["count"].as_str(), "{case}");
         }
+    }
+
+    #[test]
+    fn what_a_row_came_with_is_named_for_what_it_counts() {
+        let row = |s: SongItem| sent(&SongItem { play_count: Some("42M".into()), ..s });
+        assert_eq!(row(song("a")), plays("42M"));
+        assert_eq!(row(video("a")), plays("42M"), "a video on an album");
+        assert_eq!(row(SongItem { is_episode: true, ..song("a") }), views("42M"));
+        assert_eq!(sent(&song("a")), None);
     }
 
     #[test]

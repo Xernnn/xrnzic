@@ -475,6 +475,8 @@ pub struct RowOpts {
     pub compact: bool,
     /// Its plays (`TrackRow`'s `showPlayCount`), on a row that is not `compact` and has a count.
     pub plays: bool,
+    /// Those plays are this device's own (Stats), whatever the song is.
+    pub mine: bool,
     /// The window is `lg` (1024px or more): the plays take a centred column as wide as the title's.
     pub wide: bool,
     /// A queue row: a track dynamic shuffle lined up wears its mark before the artist.
@@ -685,7 +687,12 @@ pub(super) fn row_face_with(
     });
     // Next to the length, or, on a wide row that is mostly empty between them, a column of its own.
     let plays = opts.plays && !opts.compact && opts.columns.is_none();
-    let plays = plays.then(|| super::views::said(song, cx)).flatten().map(|n| {
+    let own = |n: &String| tf("library.play_count", &[("count", n)]);
+    let plays = plays.then(|| match opts.mine {
+        true => song.play_count.as_ref().map(own),
+        false => super::views::said(song, cx),
+    });
+    let plays = plays.flatten().map(|n| {
         div()
             .map(|d| if opts.wide { d.flex_1().flex_shrink_0() } else { d.flex_none() })
             .flex()

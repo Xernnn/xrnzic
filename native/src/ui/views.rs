@@ -31,10 +31,15 @@ pub(super) fn said(song: &SongItem, cx: &App) -> Option<String> {
 pub(super) fn line(card: &BrowseItem, cx: &App) -> Option<Div> {
     let sub = card.subtitle.as_deref().unwrap_or("");
     let (name, told) = if card.kind == "song" { apart(sub) } else { (sub, None) };
-    // A card's own figure is on its cover, and is this device's in Heavy rotation.
-    let ask = card.kind == "song" && card.play_count.is_none() && told.is_none();
+    // An episode's card came with its views. Any other's own figure is a song's plays.
+    let own = card.play_count.as_deref().filter(|_| card.kind == "song").map(|n| match n {
+        n if n.contains(char::is_whitespace) => n.to_owned(),
+        n => tf("library.play_count", &[("count", n)]),
+    });
+    let ask = card.kind == "song" && own.is_none() && told.is_none();
     let song = || SongItem { is_video: card.is_video, ..super::cards::as_song(card) };
-    let count = told.map(str::to_owned).or_else(|| ask.then(|| said(&song(), cx)).flatten());
+    let count = told.map(str::to_owned).or(own);
+    let count = count.or_else(|| ask.then(|| said(&song(), cx)).flatten());
     let count = count.map(|n| if name.is_empty() { n } else { format!(" • {n}") });
     if name.is_empty() && count.is_none() {
         return None;

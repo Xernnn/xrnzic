@@ -1249,7 +1249,11 @@ fn parse_carousel_item(node: &Value) -> Option<BrowseItem> {
         duration: song.duration,
         album_id: song.album_id,
         artist_runs: song.artist_runs,
-        play_count: song.play_count,
+        // An episode's in YouTube's own words: a card doesn't tell one from a song.
+        play_count: match node.get("musicMultiRowListItemRenderer") {
+            Some(episode) => crate::views::episode_views(episode),
+            None => song.play_count,
+        },
         is_video: song.is_video,
         is_upload: song.is_upload,
         explicit: song.explicit,

@@ -75,7 +75,7 @@ impl InnerTube {
     }
 
     /// The views of a podcast's episodes: of its newest (12 KB), then with `more` of all of them, a
-    /// hundred at a time (50 KB). `client` is the WEB client: YouTube Music's own page has none.
+    /// hundred at a time (50 KB). `client` is the WEB client.
     pub async fn podcast_views(
         &self,
         client: &YouTubeClient,
@@ -105,6 +105,31 @@ impl InnerTube {
         let mut context = self.context_anonymous(client);
         context.client.hl = "en".into();
         Body { context, video_ids: None, browse_id: None, continuation: None }
+    }
+}
+
+/// "1.6M views" of an episode's row ("1.6M views • Dec 20"), in whatever language. The day alone, or with
+/// the episode's length, says nothing about views.
+pub(crate) fn episode_views(row: &Value) -> Option<String> {
+    let texts = |at: &str| -> Vec<&str> {
+        let runs = row.pointer(at).and_then(Value::as_array);
+        let texts = runs.into_iter().flatten().filter_map(|r| r["text"].as_str());
+        texts.map(str::trim).filter(|t| !t.is_empty() && *t != "•").collect()
+    };
+    let length = texts("/playbackProgress/musicPlaybackProgressRenderer/durationText/runs");
+    let said = texts("/subtitle/runs");
+    let [views, _] = said.iter().filter(|t| !length.contains(t)).collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    views.contains(char::is_numeric).then(|| (*views).to_owned())
+}
+
+/// The figure of a count and its word, on whichever side the language has it.
+pub(crate) fn cut(said: &str) -> &str {
+    match said.rsplit_once(' ') {
+        Some((figure, _)) if figure.contains(char::is_numeric) => figure,
+        Some((_, figure)) => figure,
+        None => said,
     }
 }
 
@@ -243,6 +268,15 @@ mod tests {
         });
         assert_eq!(parse_lines(&queue["answer"]), want.collect::<Vec<_>>());
         assert!(parse_lines(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn an_episodes_row_has_its_views_already() {
+        for case in sample()["rows"].as_array().unwrap() {
+            let said = episode_views(&case["row"]);
+            assert_eq!(said.as_deref(), case["said"].as_str(), "{case}");
+            assert_eq!(said.as_deref().map(cut), case["count"].as_str(), "{case}");
+        }
     }
 
     #[test]
