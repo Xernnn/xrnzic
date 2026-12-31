@@ -576,7 +576,7 @@ async fn fetch(st: &Arc<AppState>, song: &SongItem) -> Result<(), Stop> {
         };
         match save(&data, &part).await {
             Ok(bytes) => {
-                let marks = crate::skipping::marks(id).await;
+                let marks = crate::skipping::marks(id, &crate::skipping::file(st)).await;
                 let file = File {
                     itag: data.itag,
                     loudness_db: data.loudness_db,

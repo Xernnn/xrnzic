@@ -2,6 +2,7 @@
 //! volunteers marked them. `docs/xrnzic/skipping.md` has the rules, which the phone app follows too.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -21,6 +22,8 @@ const HOST: &str = "https://sponsor.ajay.app";
 const CATEGORIES: [&str; 4] = ["music_offtopic", "sponsor", "selfpromo", "interaction"];
 const KEPT_SECS: i64 = 7 * 86_400;
 const NOTHING_SECS: i64 = 86_400;
+/// So many answers are kept, the newest.
+const KEPT: usize = 2_000;
 /// How far before the end a part that runs to it lands: the song then ends by itself.
 const TAIL: f64 = 0.2;
 /// A tick further on than this was a seek.
@@ -130,7 +133,9 @@ pub(crate) struct Playing {
 static FADED: AtomicBool = AtomicBool::new(false);
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// Answers by song, and when each came.
-static KEPT: Mutex<Option<HashMap<String, (i64, Vec<Mark>)>>> = Mutex::new(None);
+type Answers = HashMap<String, (i64, Vec<Mark>)>;
+/// `None` until the file is read.
+static ANSWERS: Mutex<Option<Answers>> = Mutex::new(None);
 
 pub fn enabled(db: &Db) -> bool {
     db.get_setting(KEY).as_deref() != Some("false")
@@ -138,7 +143,7 @@ pub fn enabled(db: &Db) -> bool {
 
 /// Every position mpv reports while music plays.
 pub async fn tick(st: &AppState, pos: f64) {
-    let Some(Playing { id, length, fading, .. }) = st.playing_now() else { return };
+    let Some(Playing { id, length, fading, live, .. }) = st.playing_now() else { return };
     if fading {
         // Two songs at once: whichever comes out of it is a new play.
         FADED.store(true, Ordering::Relaxed);
@@ -150,8 +155,9 @@ pub async fn tick(st: &AppState, pos: f64) {
         if now.as_ref().map(|n| n.id.as_str()) != Some(id.as_str()) {
             let faded = FADED.swap(false, Ordering::Relaxed);
             *now = Some(Now { id: id.clone(), faded, ..Default::default() });
-            if enabled(&st.db) && askable(&id) {
-                crate::rt::spawn(async move { learn(id).await });
+            if enabled(&st.db) && !live && askable(&id) {
+                let file = file(st);
+                crate::rt::spawn(async move { learn(id, &file).await });
             }
         }
         now.as_mut().and_then(|n| n.tick(pos, length))
@@ -172,8 +178,8 @@ fn askable(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-async fn learn(id: String) {
-    let marks = marks(&id).await;
+async fn learn(id: String, file: &Path) {
+    let marks = marks(&id, file).await;
     if let Some(now) = NOW.lock().unwrap().as_mut().filter(|n| n.id == id) {
         now.marks = marks.unwrap_or_default();
     }
@@ -181,21 +187,47 @@ async fn learn(id: String) {
 
 /// What is marked in `id`: with its download, from the last answer, or asked for. `None` when the
 /// service could not say.
-pub async fn marks(id: &str) -> Option<Vec<Mark>> {
+pub async fn marks(id: &str, file: &Path) -> Option<Vec<Mark>> {
     if let Some(marks) = crate::downloads::marks(id) {
         return Some(marks);
     }
     let now = now_secs();
-    if let Some((at, marks)) = KEPT.lock().unwrap().as_ref().and_then(|k| k.get(id)) {
-        if now - at < if marks.is_empty() { NOTHING_SECS } else { KEPT_SECS } {
-            return Some(marks.clone());
-        }
+    let known = ANSWERS.lock().unwrap().get_or_insert_with(|| kept(file, now)).get(id).cloned();
+    if let Some(answer) = known.filter(|a| fresh(a, now)) {
+        return Some(answer.1);
     }
     let marks = ask(id).await.map_err(|e| tracing::debug!("sponsorblock: {e}")).ok()?;
-    let mut kept = KEPT.lock().unwrap();
-    let kept = kept.get_or_insert_with(HashMap::new);
-    kept.insert(id.to_owned(), (now, marks.clone()));
+    keep(ANSWERS.lock().unwrap().get_or_insert_default(), id, (now, marks.clone()), file);
     Some(marks)
+}
+
+fn fresh((at, marks): &(i64, Vec<Mark>), now: i64) -> bool {
+    (0..if marks.is_empty() { NOTHING_SECS } else { KEPT_SECS }).contains(&(now - at))
+}
+
+pub fn file(st: &AppState) -> PathBuf {
+    st.cache_dir.with_file_name("parts.json")
+}
+
+/// The answers of earlier runs that still count.
+fn kept(file: &Path, now: i64) -> Answers {
+    let read = std::fs::read(file).ok().and_then(|f| serde_json::from_slice::<Answers>(&f).ok());
+    let mut answers = read.unwrap_or_default();
+    answers.retain(|_, a| fresh(a, now));
+    answers
+}
+
+fn keep(answers: &mut Answers, id: &str, answer: (i64, Vec<Mark>), file: &Path) {
+    answers.insert(id.to_owned(), answer);
+    while answers.len() > KEPT {
+        let oldest = answers.iter().min_by_key(|(_, (at, _))| *at).map(|(id, _)| id.clone());
+        answers.remove(&oldest.unwrap_or_default());
+    }
+    let part = file.with_extension("part");
+    let json = serde_json::to_vec(answers).unwrap_or_default();
+    if let Err(e) = std::fs::write(&part, json).and_then(|()| std::fs::rename(&part, file)) {
+        tracing::debug!("sponsorblock's answer not kept: {e}");
+    }
 }
 
 /// The first four hex digits of the id's SHA-256: all the service is told.
@@ -266,6 +298,28 @@ mod tests {
             let want: Vec<(f64, f64)> = serde_json::from_value(case["parts"].clone()).unwrap();
             assert_eq!(parts(&marks, case["length"].as_f64().unwrap()), want, "{}", case["name"]);
         }
+    }
+
+    /// They lived as long as the app ran, so each start asked about the same songs again.
+    #[test]
+    fn answers_outlive_the_app_for_a_week_and_nothing_for_a_day() {
+        let dir = std::env::temp_dir().join(format!("xrnzic-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("parts.json");
+        assert!(kept(&file, 0).is_empty());
+        let mut answers = Answers::new();
+        keep(&mut answers, "marked", (1_000, vec![mark(0., 10.)]), &file);
+        keep(&mut answers, "nothing", (1_000, vec![]), &file);
+        assert_eq!(kept(&file, 1_000), answers);
+        let left = |now| kept(&file, now).into_keys().collect::<Vec<_>>();
+        assert_eq!(left(1_000 + NOTHING_SECS), ["marked"]);
+        assert!(left(1_000 + KEPT_SECS).is_empty());
+        // Not for ever more of them either.
+        let mut many: Answers = (0..KEPT as i64).map(|i| (i.to_string(), (i, vec![]))).collect();
+        keep(&mut many, "new", (9_999, vec![]), &file);
+        assert_eq!(kept(&file, 9_999).len(), KEPT);
+        assert!(!many.contains_key("0") && many.contains_key("new"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
