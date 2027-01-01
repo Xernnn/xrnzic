@@ -7,6 +7,8 @@
 //!
 //! ponytail: one global `Mutex<HashMap<room, Room>>`. If it ever needs to scale, shard by room.
 
+mod xrnzic;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -1072,7 +1074,10 @@ fn sanitize(s: &str) -> String {
     }
 }
 
-async fn handle_conn(stream: TcpStream, server: Arc<Server>) {
+async fn handle_conn(mut stream: TcpStream, server: Arc<Server>) {
+    if xrnzic::health(&mut stream).await {
+        return;
+    }
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
         max_message_size: Some(MAX_MESSAGE),
         max_frame_size: Some(MAX_MESSAGE),
@@ -1136,7 +1141,7 @@ async fn main() {
         .init();
 
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
-    let addr = format!("0.0.0.0:{port}");
+    let addr = xrnzic::address(port);
     let listener = TcpListener::bind(&addr).await.expect("bind");
     tracing::info!(%addr, "limusic-sync listening (plain ws — front with Tailscale/Cloudflare for wss)");
 
