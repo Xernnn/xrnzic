@@ -2,13 +2,17 @@
 //! under the pointer, in the player bar, theater and the mini player, Material You's wave included.
 //! The list is `limusic_core::chapters`'s, asked for once a long track plays, and kept for the run.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, relative, AnyElement, App, Entity, Global, Hsla};
+use gpui::{
+    div, prelude::*, px, relative, AnyElement, App, Entity, FontWeight, Global, Hsla, Window,
+};
 use gpui_component::slider::SliderState;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::ActiveTheme as _;
 use limusic_core::chapters::{self as core, Chapter};
 
 use super::nav;
@@ -90,21 +94,69 @@ pub(super) fn seek(
     art: Option<Hsla>,
     cx: &App,
 ) -> AnyElement {
-    titled(range_cut(id, state, disabled, held, thumb, art, &cuts(cx), cx), cx)
+    let bar = range_cut(id, state, disabled, held, thumb, art, &cuts(cx), cx);
+    // Material You's bar is thick as it is.
+    let thick = (!crate::theme::extra(cx).material).then(|| {
+        let theme = cx.theme();
+        let rest = art.map_or(theme.muted, |_| gpui::white().opacity(0.35));
+        (state.read(cx).percentage().end, art.unwrap_or(theme.primary), rest)
+    });
+    marked(bar, id, thick, cx)
+}
+
+thread_local! {
+    /// The bar and the chapter under the pointer.
+    static OVER: Cell<Option<(&'static str, usize)>> = const { Cell::new(None) };
+}
+
+/// A chapter's stretch of the bar, played up to `part` of it, twice as thick: it lies under the bar,
+/// so the thumb is over both.
+fn swollen(part: f32, fill: Hsla, rest: Hsla) -> AnyElement {
+    let pill = |c: Hsla| div().absolute().top_0().left_0().h_full().rounded(px(3.)).bg(c);
+    div()
+        .absolute()
+        .top(px(4.))
+        .h(px(8.))
+        .left(px(1.))
+        .right(px(1.))
+        .child(pill(rest).w_full())
+        .when(part > 0., |d| d.child(pill(fill).w(relative(part))))
+        .into_any_element()
 }
 
 /// `bar` with each chapter's title and start on hover. The strips lie over it and take no press: a
 /// click seeks where it lands, as without them.
 pub(super) fn titled(bar: AnyElement, cx: &App) -> AnyElement {
-    let slot = div().relative().flex_1().min_w_0().h(px(16.)).flex().child(bar);
-    let Some((list, secs)) = now(cx) else { return slot.into_any_element() };
+    marked(bar, "", None, cx)
+}
+
+/// [`titled`], with the chapter under the pointer thicker where `thick` says how far the bar is and
+/// in which colours.
+fn marked(
+    bar: AnyElement,
+    id: &'static str,
+    thick: Option<(f32, Hsla, Hsla)>,
+    cx: &App,
+) -> AnyElement {
+    let slot = div().relative().flex_1().min_w_0().h(px(16.)).flex();
+    let Some((list, secs)) = now(cx) else { return slot.child(bar).into_any_element() };
     let speed = cx.global::<nav::Ui>().playback.read(cx).speed.max(0.01);
     let share = |at: f64| (at / secs).clamp(0., 1.) as f32;
+    let place = |i: usize| {
+        let from = share(list[i].at);
+        (from, list.get(i + 1).map_or(1., |next| share(next.at)))
+    };
+    let over = OVER.get().filter(|(bar, i)| *bar == id && *i < list.len()).map(|(_, i)| i);
+    let swell = thick.zip(over).map(|((pct, fill, rest), i)| {
+        let (from, to) = place(i);
+        let part = ((pct - from) / (to - from).max(f32::EPSILON)).clamp(0., 1.);
+        let at = div().absolute().top_0().h_full().left(relative(from)).w(relative(to - from));
+        at.child(swollen(part, fill, rest))
+    });
     let strips = list.iter().enumerate().map(|(i, c)| {
-        let from = share(c.at);
-        let to = list.get(i + 1).map_or(1., |next| share(next.at));
+        let (from, to) = place(i);
         // The time as the bar tells it, at the chosen tempo.
-        let says = format!("{} · {}", c.title, clock(c.at / speed));
+        let (title, at) = (c.title.clone(), clock(c.at / speed));
         div()
             .id(("chapter", i))
             .absolute()
@@ -112,9 +164,31 @@ pub(super) fn titled(bar: AnyElement, cx: &App) -> AnyElement {
             .h_full()
             .left(relative(from))
             .w(relative(to - from))
+            .on_hover(move |on, window, _| {
+                let here = Some((id, i));
+                match *on {
+                    true => OVER.set(here),
+                    // The next one was entered already.
+                    false if OVER.get() == here => OVER.set(None),
+                    false => return,
+                }
+                window.refresh();
+            })
             // Quick: the pointer is reading along the bar, not resting on a button.
             .tooltip_show_delay(Duration::from_millis(100))
-            .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
+            .tooltip(move |window, cx| {
+                let (title, at) = (title.clone(), at.clone());
+                let says = move |_: &mut Window, cx: &mut App| {
+                    let muted = cx.theme().muted_foreground;
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap_2()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(title.clone()))
+                        .child(div().text_xs().text_color(muted).child(at.clone()))
+                };
+                Tooltip::element(says).build(window, cx)
+            })
     });
-    slot.children(strips).into_any_element()
+    slot.children(swell).child(bar).children(strips).into_any_element()
 }
