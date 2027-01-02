@@ -19,6 +19,9 @@ pub struct Layout {
     /// after the ranked ones (`arrange`).
     pub order: Vec<String>,
     pub hidden: Vec<String>,
+    /// The sections shown or hidden for some days, and the second they go back (`foryou::home`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub until: std::collections::BTreeMap<String, i64>,
     /// The mood chips over the feed.
     pub chips: bool,
     /// The playing cover's colours behind the greeting; off, the header keeps the theme's light.
@@ -27,7 +30,13 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { order: Vec::new(), hidden: Vec::new(), chips: true, light: true }
+        Layout {
+            order: Vec::new(),
+            hidden: Vec::new(),
+            until: Default::default(),
+            chips: true,
+            light: true,
+        }
     }
 }
 
@@ -52,6 +61,7 @@ impl Layout {
     }
 
     pub fn set_shown(&mut self, key: &str, on: bool) {
+        self.until.remove(key);
         crate::foryou::home::set_shown(&mut self.hidden, key, on);
     }
 }

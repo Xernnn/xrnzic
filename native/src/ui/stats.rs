@@ -1619,7 +1619,7 @@ impl Dates {
     }
 
     /// A chart label: "Nov 22".
-    fn day_short(&self, d: NaiveDate) -> String {
+    pub(super) fn day_short(&self, d: NaiveDate) -> String {
         let f = ["%b %-d", "%-d %b", "%-d. %b", "%-d %b", "%b %-d.", "%-m月%-d日", "%-m월 %-d일"];
         self.fmt(d, f)
     }

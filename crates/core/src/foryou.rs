@@ -20,6 +20,7 @@ use crate::writes::{
 
 pub mod home;
 pub mod mix;
+pub mod shelves;
 
 /// A mix's page id: this and its place. It opens and plays like a playlist, and starts with `LOCAL`
 /// because no YouTube link leads to it.

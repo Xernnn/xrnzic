@@ -35,6 +35,17 @@ last one stays. "Refresh" on the section draws again.
   can be played, and saved as a playlist of the listener's own.
 - Charts, trending and generic lists are hidden from the start; Edit Home shows them again. An
   arrangement the listener already made is left alone.
+- **Podcasts** and **Videos** are two more sections, off until shown in Edit Home.
+  - Podcasts: shows and episodes from YouTube Music's own Podcasts page, 20 at most, asked for again after 6
+    hours. The page is found by its token, `ggMGSgQIDBAD` on `FEmusic_home`, the same in every language.
+  - Videos: the music videos among the songs of the mixes, one from each mix by turns, at most 2 by one
+    artist, 20 in all. Nothing is asked for.
+
+### For some days
+
+Any section can be shown, or hidden, for 3, 7 or 30 days: one that is hidden offers to be shown, one that is
+shown to be hidden. When the days are over it goes back to how it was, by itself, and until then its row in
+Edit Home says the day, "until 9 Jan". Showing or hiding it by hand before that ends the days.
 
 ## Bringing a playlist in
 
