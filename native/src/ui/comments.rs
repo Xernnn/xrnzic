@@ -123,6 +123,36 @@ struct Shape {
     text: usize,
 }
 
+/// Bring `list` from `old` to `new`. Only the rows that came or went are replaced: the list scrolls
+/// to the first replaced one when that is in sight, so a row that is only higher now stays itself
+/// and is measured again. The composers grow as they fill, so they always are.
+fn turn(list: &ListState, old: &[Row], new: &[Row]) {
+    let stays = |(a, b): &(&Row, &Row)| match (a, b) {
+        (Row::Composer { .. }, Row::Composer { .. }) => true,
+        (Row::Comment { shape: a, .. }, Row::Comment { shape: b, .. }) => a.id == b.id,
+        (a, b) => a == b,
+    };
+    if old.is_empty() {
+        return list.reset(new.len());
+    }
+    let head = old.iter().zip(new).take_while(stays).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(stays).count();
+    if head + tail < old.len().max(new.len()) {
+        list.splice(head..old.len() - tail, new.len() - tail - head);
+    }
+    let behind = (new.len() - tail..new.len()).map(|i| (i + old.len() - new.len(), i));
+    for (was, is) in (0..head).map(|i| (i, i)).chain(behind) {
+        let grows = match &new[is] {
+            Row::Composer { .. } => true,
+            Row::Comment { shape, .. } => shape.draft.is_some(),
+            _ => false,
+        };
+        if grows || old[was] != new[is] {
+            list.remeasure_items(is..is + 1);
+        }
+    }
+}
+
 pub struct CommentsView {
     state: Arc<AppState>,
     playback: Entity<Playback>,
@@ -951,28 +981,10 @@ impl CommentsView {
     }
 
     /// Rebuild the rows and re-measure only those that changed, keeping the scroll where it is.
-    /// The composers grow as they fill, so their rows are always measured again.
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let new = self.build_rows(cx);
         let old = std::mem::replace(&mut self.rows, new);
-        let new = &self.rows;
-        let growing = |r: &Row| {
-            matches!(r, Row::Composer { .. })
-                || matches!(r, Row::Comment { shape, .. } if shape.draft.is_some())
-        };
-        let same = |a: &Row, b: &Row| a == b && !growing(a);
-        let head = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
-        let tail = old[head..]
-            .iter()
-            .rev()
-            .zip(new[head..].iter().rev())
-            .take_while(|(a, b)| same(a, b))
-            .count();
-        if old.is_empty() {
-            self.list.reset(new.len());
-        } else if head < old.len() || head < new.len() {
-            self.list.splice(head..old.len() - tail, new.len() - tail - head);
-        }
+        turn(&self.list, &old, &self.rows);
         cx.notify();
     }
 
@@ -1647,4 +1659,56 @@ fn skeleton() -> impl IntoElement {
                 .child(Skeleton::new().h_3().w_full().rounded(theme::radius_md()))
                 .child(Skeleton::new().h_3().w(gpui::relative(0.66)).rounded(theme::radius_md())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{px, ListAlignment, ListOffset, ListState};
+
+    use super::{turn, DraftKind, Row, Shape};
+
+    fn comment(t: usize, r: Option<usize>, draft: Option<DraftKind>, text: usize) -> Row {
+        let shape = Shape { id: format!("{t} {r:?}"), expanded: false, draft, text };
+        Row::Comment { t, r, shape }
+    }
+
+    /// Ten comments under the box to write in, as somebody signed in sees them.
+    fn rows() -> Vec<Row> {
+        let all = (0..10).flat_map(|t| [comment(t, None, None, 9), Row::Toggle { t }]);
+        [Row::Composer { open: false }].into_iter().chain(all).chain([Row::End]).collect()
+    }
+
+    /// Scrolled to the comment in row 9, then the rows become `new`.
+    fn place(new: &[Row]) -> (usize, f32) {
+        let old = rows();
+        let list = ListState::new(old.len(), ListAlignment::Top, px(100.));
+        list.scroll_to(ListOffset { item_ix: 9, offset_in_item: px(12.) });
+        turn(&list, &old, new);
+        assert_eq!(list.item_count(), new.len());
+        let top = list.logical_scroll_top();
+        (top.item_ix, f32::from(top.offset_in_item))
+    }
+
+    #[test]
+    fn opening_replies_keeps_the_place() {
+        let (mut waiting, mut open) = (rows(), rows());
+        waiting.insert(11, Row::RepliesLoading { t: 4 });
+        assert_eq!(place(&waiting), (9, 12.));
+        open.splice(11..11, (0..5).map(|r| comment(4, Some(r), None, 9)));
+        assert_eq!(place(&open), (9, 12.));
+        // A thread above what is read, such as one whose replies came late.
+        let mut above = rows();
+        above.splice(3..3, (0..5).map(|r| comment(0, Some(r), None, 9)));
+        assert_eq!(place(&above), (14, 12.));
+    }
+
+    #[test]
+    fn a_row_that_grows_keeps_the_place() {
+        let mut answering = rows();
+        answering[9] = comment(4, None, Some(DraftKind::Reply), 9);
+        assert_eq!(place(&answering), (9, 12.));
+        answering[0] = Row::Composer { open: true };
+        answering[9] = comment(4, None, None, 900);
+        assert_eq!(place(&answering), (9, 12.));
+    }
 }
