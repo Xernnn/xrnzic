@@ -11,12 +11,16 @@ its own, following Limusic's releases. The phone app is
 
 - **For you**, first on Home: Discover and up to six mixes a day, made on this machine from your own
   playlists. YouTube's charts and Quick picks are off Home until Edit Home shows them.
+- **Podcasts** and **Videos** on Home when asked for, and any section shown or hidden for 3, 7 or 30 days.
+- **Lyrics on a music video** follow the video: the app listens to the song and the video once, and moves each
+  line to where the video sings it.
 - **Downloads**: songs, albums and playlists kept here play with no network, and a kept playlist follows
   the real one.
 - **Listening**: a few seconds back or forward in songs and podcasts, episodes and long mixes go on where
   they stopped (on the phone too), episodes have a speed of their own, and Even voices brings a quiet guest
   up to a loud host.
-- **Chapters** on the seek bar and by name in the player, from the uploader's own list of times.
+- **Chapters** on the seek bar, and by name in the player with a list of them all, from the uploader's own
+  list of times.
 - **Counts**: how often a song, video or episode was played, in every list and in the player.
 - **Skipping** the talk, credits and adverts in music videos.
 - **What song is that?** Named from the microphone, or from what this computer is playing. Only a
@@ -76,6 +80,7 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
 - For you: `crates/core/src/foryou.rs` and `foryou/` make the mixes, `native/src/ui/foryou.rs`,
   `native/src/ui/home/foryou.rs` and `native/src/ui/settings/foryou.rs` show them, and Home comes without
   YouTube's charts until Edit Home shows them. Rules in `docs/xrnzic/for-you.md`.
+- Podcasts, Videos and the days: `crates/core/src/foryou/shelves.rs`, `native/src/ui/home/sections.rs`.
 - Sharing those between linked devices: `crates/core/src/devicelink/sync/xrnzic.rs` and `xrnzic/`.
 - Hiding playlists: `native/src/hiding.rs` and `native/src/ui/hiding.rs`.
 - Starting a song: `crates/core/src/potoken/keep.rs` says when to look for a better token, `steps.rs`
@@ -86,9 +91,11 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
 - Skipping the parts that aren't music: `crates/core/src/skipping.rs`, from
   [SponsorBlock](https://sponsor.ajay.app)'s data. Rules in `docs/xrnzic/skipping.md`.
 - Listening: `crates/core/src/listening.rs` keeps the places, `crates/player/src/voices.rs` is Even voices,
-  `native/src/ui/listening.rs` the skips in songs, the way back and the chapter's name. Rules in
-  `docs/xrnzic/listening.md`. The chapters on the seek bar are Limusic's own, taken ahead of its release
-  (`e39a4f7a`).
+  `native/src/ui/listening.rs` the skips in songs and the way back, `native/src/ui/chapter_list.rs` the
+  chapters' names. Rules in `docs/xrnzic/listening.md`. The chapters on the seek bar are Limusic's own,
+  taken ahead of its release (`e39a4f7a`).
+- Lyrics on a music video: `crates/core/src/twins.rs` and `twins/` listen, `crates/player/src/samples.rs`
+  decodes. Rules in `docs/xrnzic/twins.md`.
 - Counts: `crates/innertube/src/views.rs` asks, `crates/core/src/views.rs` keeps, `native/src/ui/views.rs`
   shows. Rules in `docs/xrnzic/views.md`.
 - Naming a song that plays: `crates/core/src/recognise.rs` and `recognise/`, `native/src/ui/recognise.rs`.

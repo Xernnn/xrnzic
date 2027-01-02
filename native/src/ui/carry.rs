@@ -433,6 +433,7 @@ impl Plan {
         let layout = home_layout::Layout {
             order: arranged(keys("order")),
             hidden: keys("hidden"),
+            until: Default::default(),
             chips: flag("chips"),
             light: flag("backdrop"),
         };

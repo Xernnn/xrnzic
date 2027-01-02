@@ -90,9 +90,9 @@ struct Held {
 
 /// What a strip says about its section.
 #[derive(Clone)]
-struct Strip {
+pub(super) struct Strip {
     key: String,
-    title: String,
+    pub(super) title: String,
     about: String,
     /// Why it holds nothing now, or why its covers are an earlier feed's.
     note: Option<String>,
@@ -101,6 +101,8 @@ struct Strip {
     /// What stands in for the covers when there are none.
     mark: &'static str,
     shown: bool,
+    /// The day it goes back to how it was, when it is shown or hidden for some days.
+    until: Option<String>,
 }
 
 thread_local! {
@@ -211,7 +213,7 @@ impl HomePage {
 
     /// A change to the arrangement, kept at once and undoable. `f` changes the layout and the
     /// strips' order; it returns the section it touched.
-    fn change(
+    pub(super) fn change(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Layout, &mut Vec<String>) -> Option<String>,
@@ -229,6 +231,7 @@ impl HomePage {
             return;
         }
         home_layout_save(self);
+        self.load_extra(cx);
         self.splice_strips();
         self.bar_changed(cx);
         cx.notify();
@@ -441,8 +444,9 @@ impl HomePage {
 
     // --- what each strip says ---------------------------------------------------------------
 
-    fn strip(&self, key: &str, cx: &App) -> Strip {
+    pub(super) fn strip(&self, key: &str, cx: &App) -> Strip {
         let shown = self.layout.shows(key);
+        let until = self.until(key, cx);
         let thumbs = |items: &mut dyn Iterator<Item = &innertube::BrowseItem>| {
             items.filter_map(|i| i.thumbnail.clone()).take(PEEK).collect::<Vec<_>>()
         };
@@ -457,6 +461,14 @@ impl HomePage {
                     let covers = thumbs(&mut model.read(cx).items.iter());
                     let about = "home.about_shortcuts";
                     (t("home.shortcuts"), about, "DashboardSquare02Icon", covers, false)
+                }
+                Own::Podcasts => {
+                    let covers = thumbs(&mut self.extra.podcasts.iter());
+                    (t("sections.podcasts"), "home.from_youtube", "Mic01Icon", covers, false)
+                }
+                Own::Videos => {
+                    let covers = thumbs(&mut self.extra.videos.iter());
+                    (t("sections.videos"), "foryou.about", "Video01Icon", covers, false)
                 }
                 Own::Picks => {
                     let covers = thumbs(&mut self.picks.iter());
@@ -496,7 +508,8 @@ impl HomePage {
                 }
             };
             // Shortcuts offers what to pin when empty: it is never "nothing yet".
-            let empty = own != Own::Shortcuts && !self.shows_own(own);
+            let asked = !matches!(own, Own::Podcasts | Own::Videos) || shown;
+            let empty = own != Own::Shortcuts && asked && !self.shows_own(own);
             return Strip {
                 key: key.to_owned(),
                 title,
@@ -506,6 +519,7 @@ impl HomePage {
                 round,
                 mark,
                 shown,
+                until,
             };
         }
         let (title, covers, round, note) = match self.shelf(key) {
@@ -528,6 +542,7 @@ impl HomePage {
             round,
             mark: "YoutubeIcon",
             shown,
+            until,
         }
     }
 
@@ -729,7 +744,7 @@ impl HomePage {
         let (page, key) = (cx.entity().downgrade(), key.to_owned());
         let (up, down) = (self.neighbour(&key, -1).is_some(), self.neighbour(&key, 1).is_some());
         wrapped
-            .context_menu(move |menu: PopupMenu, _, _| {
+            .context_menu(move |menu: PopupMenu, window, cx| {
                 let item = |label: &str, mark: &'static str, by: isize, on: bool| {
                     let (page, key) = (page.clone(), key.clone());
                     PopupMenuItem::new(t(label)).icon(Icon::new(Hi(mark))).disabled(!on).on_click(
@@ -740,7 +755,8 @@ impl HomePage {
                 };
                 let (hide, edit) = (page.clone(), page.clone());
                 let hidden = key.clone();
-                menu.item(item("home.move_up", "ArrowUp01Icon", -1, up))
+                let menu = menu
+                    .item(item("home.move_up", "ArrowUp01Icon", -1, up))
                     .item(item("home.move_down", "ArrowDown01Icon", 1, down))
                     .item(
                         PopupMenuItem::new(t("home.hide_section"))
@@ -748,15 +764,14 @@ impl HomePage {
                             .on_click(move |_, _, cx| {
                                 let _ = hide.update(cx, |p, cx| p.hide_on_page(&hidden, cx));
                             }),
-                    )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(t("home.edit_home"))
-                            .icon(Icon::new(Hi("DashboardSquareEditIcon")))
-                            .on_click(move |_, _, cx| {
-                                let _ = edit.update(cx, |p, cx| p.start_edit(cx));
-                            }),
-                    )
+                    );
+                super::sections::days_item(menu, &page, &key, false, window, cx).separator().item(
+                    PopupMenuItem::new(t("home.edit_home"))
+                        .icon(Icon::new(Hi("DashboardSquareEditIcon")))
+                        .on_click(move |_, _, cx| {
+                            let _ = edit.update(cx, |p, cx| p.start_edit(cx));
+                        }),
+                )
             })
             .into_any_element()
     }
@@ -889,6 +904,13 @@ fn live_strip(
         .id(SharedString::from(format!("home-strip-{key}")))
         .cursor(CursorStyle::OpenHand)
         .hover(move |s| s.bg(hover))
+        .child(super::sections::clock(
+            &strip.key,
+            shown,
+            strip.until.clone(),
+            menu_page.clone(),
+            cx,
+        ))
         .child(div().flex_none().child(switch))
         .on_drag(held, move |h, _, _, cx| {
             let key = h.key.clone();

@@ -6,6 +6,13 @@ use crate::home_layout::Layout;
 /// The key Edit Home keeps "For you" under.
 pub const KEY: &str = "@foryou";
 
+/// Two sections that are off until asked for.
+pub const PODCASTS: &str = "@podcasts";
+pub const VIDEOS: &str = "@videos";
+
+/// How many days a section can be shown or hidden for.
+pub const DAYS: [i64; 3] = [3, 7, 30];
+
 /// Stands in a layout's `hidden` for every generic shelf, whatever YouTube calls it that day.
 const GENERIC: &str = "@generic";
 /// Before a generic shelf's key: this one was switched back on.
@@ -37,6 +44,9 @@ pub fn placed(mut layout: Layout) -> Layout {
 }
 
 fn covered(hidden: &[String], key: &str) -> bool {
+    if [PODCASTS, VIDEOS].contains(&key) {
+        return true;
+    }
     let generic = !key.starts_with('@') && !PERSONAL.contains(&key);
     generic && hidden.iter().any(|k| k == GENERIC)
 }
@@ -53,6 +63,22 @@ pub(crate) fn set_shown(hidden: &mut Vec<String>, key: &str, on: bool) {
         (false, false) => hidden.push(key.to_owned()),
         _ => {}
     }
+}
+
+/// Show or hide a section for some days: then it goes back to how it was.
+pub fn set_shown_for(layout: &mut Layout, key: &str, on: bool, days: i64, now: i64) {
+    layout.set_shown(key, on);
+    layout.until.insert(key.to_owned(), now + days * 86_400);
+}
+
+/// Turn back what was shown or hidden for some days that are over. True when anything was.
+pub fn settle(layout: &mut Layout, now: i64) -> bool {
+    let over = |(key, at): (&String, &i64)| (*at <= now).then(|| key.clone());
+    let over: Vec<String> = layout.until.iter().filter_map(over).collect();
+    for key in &over {
+        layout.set_shown(key, !layout.shows(key));
+    }
+    !over.is_empty()
 }
 
 #[cfg(test)]
@@ -89,6 +115,49 @@ mod tests {
         assert!(layout.shows("Today's hits") && !layout.shows("trending"));
         layout.set_shown("Today's hits", false);
         assert_eq!(layout, start());
+    }
+
+    #[test]
+    fn podcasts_and_videos_wait_to_be_asked_for() {
+        for mut layout in [start(), Layout { order: vec!["trending".into()], ..Layout::default() }]
+        {
+            let before = layout.clone();
+            for key in [PODCASTS, VIDEOS] {
+                assert!(!layout.shows(key), "{key}");
+                layout.set_shown(key, true);
+                assert!(layout.shows(key), "{key}");
+                layout.set_shown(key, false);
+            }
+            assert_eq!(layout, before);
+        }
+    }
+
+    #[test]
+    fn a_section_shown_for_some_days_goes_by_itself() {
+        let d = db();
+        let mut layout = start();
+        set_shown_for(&mut layout, PODCASTS, true, 7, 1000);
+        set_shown_for(&mut layout, "listen_again", false, 3, 1000);
+        home_layout::save(&d, &layout);
+        let mut layout = home_layout::load(&d);
+        assert!(!settle(&mut layout, 1000 + 3 * 86_400 - 1));
+        assert!(layout.shows(PODCASTS) && !layout.shows("listen_again"));
+        assert!(settle(&mut layout, 1000 + 3 * 86_400));
+        assert!(layout.shows(PODCASTS) && layout.shows("listen_again"));
+        // The laptop was off for a month.
+        assert!(settle(&mut layout, 1000 + 40 * 86_400));
+        assert_eq!(layout, start());
+    }
+
+    #[test]
+    fn a_switch_by_hand_has_no_end() {
+        let mut layout = start();
+        set_shown_for(&mut layout, VIDEOS, true, 3, 0);
+        layout.set_shown(VIDEOS, true);
+        assert!(!settle(&mut layout, i64::MAX) && layout.shows(VIDEOS));
+        set_shown_for(&mut layout, VIDEOS, true, 3, 0);
+        set_shown_for(&mut layout, VIDEOS, true, 30, 0);
+        assert!(!settle(&mut layout, 4 * 86_400), "asked for longer since");
     }
 
     #[test]

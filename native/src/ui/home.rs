@@ -38,6 +38,7 @@ use crate::theme;
 
 mod edit;
 mod foryou;
+mod sections;
 
 enum Status {
     Loading,
@@ -85,6 +86,8 @@ pub struct HomePage {
     mixes_scroll: ScrollHandle,
     mixes_of: String,
     mixing: bool,
+    /// Podcasts and Videos (`sections`).
+    extra: sections::Extra,
     /// `hiding::changes` when the shelves were last read under it.
     hiding: u64,
     /// Your artists: the artists this device played most this week, or this month when the week
@@ -136,6 +139,8 @@ pub struct HomePage {
 enum Own {
     ForYou,
     Shortcuts,
+    Podcasts,
+    Videos,
     Picks,
     Jump,
     Artists,
@@ -146,9 +151,11 @@ enum Own {
 
 impl Own {
     /// As Home comes: Shortcuts under the chips, Top picks, then the rows from this device's plays.
-    const ALL: [Own; 8] = [
+    const ALL: [Own; 10] = [
         Own::ForYou,
         Own::Shortcuts,
+        Own::Podcasts,
+        Own::Videos,
         Own::Picks,
         Own::Jump,
         Own::Artists,
@@ -162,6 +169,8 @@ impl Own {
         match self {
             Own::ForYou => limusic_core::foryou::home::KEY,
             Own::Shortcuts => "@shortcuts",
+            Own::Podcasts => limusic_core::foryou::home::PODCASTS,
+            Own::Videos => limusic_core::foryou::home::VIDEOS,
             Own::Picks => "@picks",
             Own::Jump => "@recent",
             Own::Artists => "@familiar",
@@ -300,6 +309,7 @@ impl HomePage {
         let from = source(queue.read(cx));
         let layout = limusic_core::foryou::home::placed(home_layout::load(&state.db));
         let kept = kept_shelves(&feed_key(&state));
+        sections::keep_time(cx);
         let mut page = HomePage {
             state,
             greeting,
@@ -326,6 +336,7 @@ impl HomePage {
             mixes_scroll: ScrollHandle::new(),
             mixes_of: String::new(),
             mixing: false,
+            extra: Default::default(),
             hiding: crate::hiding::changes(),
             lineup: Vec::new(),
             lineup_month: false,
@@ -466,6 +477,8 @@ impl HomePage {
         match own {
             Own::ForYou => !self.mixes.is_empty(),
             Own::Shortcuts => true,
+            Own::Podcasts => !self.extra.podcasts.is_empty(),
+            Own::Videos => !self.extra.videos.is_empty(),
             Own::Picks => !self.picks.is_empty(),
             Own::Jump => !self.recents.is_empty(),
             Own::Artists => !self.lineup.is_empty(),
@@ -1282,6 +1295,20 @@ impl HomePage {
                     ))
                     .into_any_element()
             }
+            Own::Podcasts => (
+                "home-podcasts",
+                t("sections.podcasts"),
+                &self.extra.podcasts,
+                cards::Shape::Cards,
+                self.extra.podcasts_scroll.clone(),
+            ),
+            Own::Videos => (
+                "home-videos",
+                t("sections.videos"),
+                &self.extra.videos,
+                cards::Shape::Cards,
+                self.extra.videos_scroll.clone(),
+            ),
             // Jump back in is tiles, as Spotify's recents, after Top picks' tall cards.
             Own::Jump => (
                 "home-jump",

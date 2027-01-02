@@ -4,7 +4,7 @@
 
 /// xrnzic's own version, apart from Limusic's in Cargo.toml: a merge never conflicts on it, and an
 /// update is offered when this one grows, whichever side the change came from.
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 
 pub const REPO: &str = "https://github.com/Xernnn/xrnzic";
 
@@ -66,6 +66,13 @@ const TEXTS: &[(&str, &str)] = &[
     ("foryou.link", "Playlist link"),
     ("foryou.keep", "Save as playlist"),
     ("foryou.kept", "Saved to your playlists"),
+    ("sections.podcasts", "Podcasts"),
+    ("sections.videos", "Videos"),
+    ("sections.show_for", "Show for"),
+    ("sections.hide_for", "Hide for"),
+    ("sections.days", "{count} days"),
+    ("sections.until", "until {day}"),
+    ("sections.hidden", "{title} hidden until {day}"),
     ("skip.title", "Skip non-music parts"),
     ("skip.done", "Skipped {time}"),
     ("listening.song_skips", "Skip buttons in songs"),

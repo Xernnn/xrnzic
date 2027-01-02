@@ -543,6 +543,7 @@ impl Render for Stage {
         // block leaves; a video spends that height at 16:9. The spotlight (no column) is bigger
         // and its title larger.
         let (ratio, cap, room1) = if columns { (0.065, 36., 104.) } else { (0.07, 48., 128.) };
+        let room1 = room1 + super::chapter_list::room(cx);
         let side_for = |room: f32| {
             let s = if video {
                 let s = col_w.min((col_h - room) * 16. / 9.);
@@ -688,7 +689,7 @@ impl Render for Stage {
                 div()
                     .flex()
                     .when(!columns, |d| d.justify_center())
-                    .child(super::listening::chapter(cx)),
+                    .child(super::chapter_list::chapter(cx)),
             );
 
         let pic_col = div()

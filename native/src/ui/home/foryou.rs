@@ -61,6 +61,7 @@ impl HomePage {
             self.mixes_of.clone_from(&who);
         }
         self.take_mixes(cx);
+        self.load_extra(cx);
         // Switched off in Edit Home, it asks nothing.
         if self.mixing || !self.layout.shows(foryou::home::KEY) {
             return;
@@ -72,7 +73,10 @@ impl HomePage {
         fetch(cx, job, move |this, made, cx| {
             this.mixing = false;
             match made {
-                Ok(_) => this.take_mixes(cx),
+                Ok(_) => {
+                    this.take_mixes(cx);
+                    this.load_extra(cx);
+                }
                 Err(e) => {
                     tracing::warn!("home: for you was not made: {e}");
                     if again {
