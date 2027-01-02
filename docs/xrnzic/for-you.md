@@ -36,8 +36,9 @@ last one stays. "Refresh" on the section draws again.
 - Charts, trending and generic lists are hidden from the start; Edit Home shows them again. An
   arrangement the listener already made is left alone.
 - **Podcasts** and **Videos** are two more sections, off until shown in Edit Home.
-  - Podcasts: shows and episodes from YouTube Music's own Podcasts page, 20 at most, asked for again after 6
-    hours. The page is found by its token, `ggMGSgQIDBAD` on `FEmusic_home`, the same in every language.
+  - Podcasts: shows and episodes from YouTube Music's own Podcasts page, at most 2 from one podcast and 20 in
+    all, without the episodes heard to their end, asked for again after 6 hours. The page is found by its
+    token, `ggMGSgQIDBAD` on `FEmusic_home`, the same in every language.
   - Videos: the music videos among the songs of the mixes, one from each mix by turns, at most 2 by one
     artist, 20 in all. Nothing is asked for.
 
