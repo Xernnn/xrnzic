@@ -11,6 +11,8 @@ its own, following Limusic's releases. The phone app is
 
 - **For you**, first on Home: Discover and up to six mixes a day, made on this machine from your own
   playlists. YouTube's charts and Quick picks are off Home until Edit Home shows them.
+- **Lyrics on a music video** follow the video: the app listens to the song and the video once, and moves each
+  line to where the video sings it.
 - **Downloads**: songs, albums and playlists kept here play with no network, and a kept playlist follows
   the real one.
 - **Listening**: a few seconds back or forward in songs and podcasts, episodes and long mixes go on where
@@ -89,6 +91,8 @@ in files of their own and call them from Limusic's with a line or two. What xrnz
   `native/src/ui/listening.rs` the skips in songs, the way back and the chapter's name. Rules in
   `docs/xrnzic/listening.md`. The chapters on the seek bar are Limusic's own, taken ahead of its release
   (`e39a4f7a`).
+- Lyrics on a music video: `crates/core/src/twins.rs` and `twins/` listen, `crates/player/src/samples.rs`
+  decodes. Rules in `docs/xrnzic/twins.md`.
 - Counts: `crates/innertube/src/views.rs` asks, `crates/core/src/views.rs` keeps, `native/src/ui/views.rs`
   shows. Rules in `docs/xrnzic/views.md`.
 - Naming a song that plays: `crates/core/src/recognise.rs` and `recognise/`, `native/src/ui/recognise.rs`.

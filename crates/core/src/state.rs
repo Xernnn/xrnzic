@@ -2600,6 +2600,7 @@ impl AppState {
             let resume = q.duration > 0.0 && pos > 1.0 && pos < q.duration;
             let Some(item) = q.items.get_mut(cur) else { return };
             let old = item.video_id.clone();
+            crate::twins::fill_or_ask(self, item);
             let pos = twin_position(pos, &item.counterpart_segments);
             if !swap_version(item) {
                 return;
@@ -2629,6 +2630,7 @@ impl AppState {
     pub async fn video_twin(&self, video_id: &str) -> Option<(String, Vec<innertube::Segment>)> {
         let q = self.queue.lock().await;
         let mut row = q.items.iter().find(|i| i.video_id == video_id && i.is_video)?.clone();
+        crate::twins::fill(self, &mut row);
         swap_version(&mut row).then(|| (row.video_id, row.counterpart_segments))
     }
 

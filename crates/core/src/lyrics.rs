@@ -852,11 +852,17 @@ async fn on_video(
             return (Some(own), true);
         }
     }
-    let song = Box::pin(cached_or_fetched(state, song)).await;
-    // Without a segment map (YouTube pairs some only on the album page) the copy keeps the song's
-    // timing. It is cached under the video so a nudge there has a row of its own (`set_offset`).
-    let cache = song.is_some() && segments.is_empty();
-    (song.map(|l| onto_video(l, segments)), cache)
+    let song_id = song.video_id.clone();
+    let song = Box::pin(cached_or_fetched(state, song)).await.map(|l| onto_video(l, segments));
+    // YouTube pairs most without a segment map. Until the app has worked it out (`twins`) nobody
+    // knows when a line is sung here, and the song's times would be wrong.
+    if !segments.is_empty() {
+        return (song, false);
+    }
+    if song.as_ref().is_some_and(|l| l.synced) {
+        crate::twins::ask(state, &song_id, &req.video_id);
+    }
+    (song.map(crate::twins::plain), false)
 }
 
 /// A Limusic lyric synced on this video itself, asked for by id alone: by name the service could

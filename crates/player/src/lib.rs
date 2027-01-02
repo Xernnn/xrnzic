@@ -26,6 +26,9 @@ pub use eq::{spectrum_hz, Band, BandKind, EqCurve, SPECTRUM_BANDS};
 
 mod starve;
 
+mod samples;
+pub use samples::samples;
+
 mod voices;
 
 #[derive(Debug, thiserror::Error)]
